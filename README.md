@@ -1,156 +1,85 @@
-<p align="center">
-  <img src="https://github.com/user-attachments/assets/d5c865be-0ef6-4411-a9f5-eb9a1bd5ee14" alt="A cloud with sun peeking behind" width="320">
-</p>
-
 <h1 align="center">klima</h1>
 
 <p align="center">
-  <a href="https://github.com/YOUR_GITHUB_USER/klima/actions/workflows/ci.yml"><img src="https://github.com/YOUR_GITHUB_USER/klima/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
-  <img src="https://img.shields.io/badge/python-3.12%2B-blue?style=flat-square" alt="Python 3.12+">
-  <a href="https://github.com/YOUR_GITHUB_USER/klima/releases/tag/v1.0.0"><img src="https://img.shields.io/badge/version-1.0.0-informational?style=flat-square" alt="Version 1.0.0"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-blue?style=flat-square" alt="GNU GPLv3"></a>
+  <strong>The weather, at home in your terminal.</strong><br>
+  One command, one screen. No account, no API key.
 </p>
 
 <p align="center">
-  <strong>Terminal weather at a glance</strong> — minimal TUI built with Python and Textual.
+  <a href="https://github.com/csm903/klima/actions/workflows/ci.yml"><img src="https://github.com/csm903/klima/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
+  <img src="https://img.shields.io/badge/python-3.12%2B-ffb000" alt="Python 3.12 or newer">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPLv3-ffb000" alt="GPLv3 license"></a>
 </p>
+
 <p align="center">
-  <a href="#demo">Demo</a> •
-  <a href="#features">Features</a> •
-  <a href="#quick-start">Quick start</a> •
-  <a href="#project-structure">Structure</a> •
-  <a href="#contributing">Contributing</a> •
-  <a href="#releases--versioning">Releases</a>
+  <img src="docs/dashboard.png" width="820" alt="klima showing Sydney: 34 degrees and clear, rain likely from 13:00, a 24-hour chart and a 7-day forecast">
 </p>
 
----
+## Install
 
-## Demo
-
-![The klima dashboard: current weather, a 24-hour chart, and a 7-day forecast](docs/dashboard.png)
-
-| Start screen | Compare |
-|---|---|
-| ![Start screen with recent places](docs/home.png) | ![Three cities compared](docs/compare.png) |
-
-These use sample data. To record a GIF of the real thing, run `vhs docs/demo.tape` with [VHS](https://github.com/charmbracelet/vhs) installed.
-
-**klima** runs entirely in the terminal and gets its data from **[Open-Meteo](https://open-meteo.com/)**, with no signup or API key.
-
-## Features
-
-- **Everything on one screen.** Current weather, the next 24 hours, and the week fit a standard 80×24 terminal. Larger terminals get a bigger chart, and narrow ones a stacked layout.
-- **Plain English.** "Rain easing by 18:00" sits under the temperature.
-- **A prompt.** Type a city, or `/` for commands. Recent places are one keypress away.
-- **Compare** up to five cities in aligned rows on a shared scale.
-- **Works offline.** The last forecast opens instantly and is clearly marked when it could not be updated.
-- **Themes.** `amber` by default, `phosphor` for green-screen nostalgia, plus Nord, Gruvbox and others.
-
-## Quick start
-
-**Prerequisites:** Python 3.12+, **[uv](https://docs.astral.sh/uv/)** (recommended) or pip.
+With [uv](https://docs.astral.sh/uv/):
 
 ```bash
-git clone https://github.com/YOUR_GITHUB_USER/klima.git && cd klima
-uv sync --all-groups
+uv tool install git+https://github.com/csm903/klima
+klima Sydney
 ```
 
-Then:
+## What you get
+
+- **The answer first.** "Rain likely from 13:00", then the numbers behind it.
+- **Everything on one screen.** Now, the next 24 hours and the week fit in 80×24.
+- **Keyboard all the way.** `s` finds a city, `/` lists every command.
+- **Still there offline.** Your last forecast opens instantly, marked with its age.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/compare.png" alt="Reykjavik, New York, Tokyo and Sydney compared in aligned rows"></td>
+    <td width="50%"><img src="docs/commands.png" alt="The command menu open above the prompt"></td>
+  </tr>
+  <tr>
+    <td align="center"><strong>Compare</strong> up to five cities on one scale</td>
+    <td align="center"><strong>Commands</strong> are one <code>/</code> away</td>
+  </tr>
+</table>
+
+## Use
 
 ```bash
-uv run klima                               # start at the prompt
-uv run klima Berlin                        # open a city
-uv run klima "Portland, Maine"             # narrow by region or country
-uv run klima Paris "New York" Tokyo        # compare up to five
-uv run klima --theme phosphor --units imperial
-uv run klima --debug                       # log to ~/.cache/klima/klima.log
+klima                               # search, or pick a recent city
+klima "Portland, Maine"             # narrow by region or country
+klima Reykjavik "New York" Tokyo    # compare
+klima Lisbon --theme phosphor       # see below
 ```
 
-When one match is far bigger than the rest, klima opens it directly (Berlin is the one in Germany). Otherwise it asks.
+Press `?` in the app for every key.
 
-### Keys
+<p align="center">
+  <img src="docs/phosphor.png" width="620" alt="Lisbon at night in the green phosphor theme">
+</p>
 
-| Key | Command | |
-|---|---|---|
-| `/` | | open the prompt |
-| `h` | `/hourly` | next 48 hours |
-| `c` | `/compare paris, tokyo` | compare cities |
-| `i` | `/info` | air quality, UV, place details |
-| `u` | `/units` | °C or °F |
-| `t` | `/theme name` | next theme, or pick one |
-| `r` | `/refresh` | fetch the latest forecast |
-| `?` | `/help` | all keys and commands |
-| `esc` | | go back |
-| `q` | `/quit` | quit (`ctrl+c` works everywhere) |
+<details>
+<summary><strong>Settings</strong></summary>
 
-After you publish or fork, replace `YOUR_GITHUB_USER` in this README, in [`pyproject.toml`](pyproject.toml) (`[project.urls]`), and in [`CHANGELOG.md`](CHANGELOG.md) link footers so badges and links resolve.
-
-## Example config (`~/.config/klima/config.toml`)
+`~/.config/klima/config.toml`, all optional:
 
 ```toml
-theme = "amber"
-units = "metric"
+theme = "amber"            # or phosphor, nord, gruvbox, textual-light, ...
+units = "metric"           # or imperial
 refresh_minutes = 30
-
-# Opened when you launch with no arguments:
-locations = ["Berlin", "London"]
+locations = ["Berlin"]     # opened when you run klima on its own
 ```
 
-Changing units or theme in the app updates only that line, so your comments stay.
+</details>
 
-## Tech stack
+<details>
+<summary><strong>Under the hood</strong></summary>
 
-- **Python 3.12+** — typed where practical (`py.typed` shipped).
-- **[Textual](https://textual.textualize.io/)** — layout, input, timers, themes.
-- **[tomlkit](https://github.com/python-poetry/tomlkit)** — edits the config file without losing comments.
-- **requests** — HTTP on background threads.
-- **Open-Meteo** — weather, geocoding, CAMS-style air-quality endpoint.
+Python and [Textual](https://textual.textualize.io/). Views are pure functions from data to styled text, and the charts, digits and weather art are drawn in-house. One table drives the keys, the `/` commands and the help screen. The tests include a screenshot of every screen, and CI requires 90% coverage.
 
-## Engineering notes
-
-Useful context if you are reviewing this repo or comparing it to other CLI projects:
-
-- **CI** (GitHub Actions): Ruff format + lint, Mypy, pytest, and a release wheel build on Python 3.12 and 3.13 ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)).
-- **Tests**: unit tests, end-to-end tests against a fake weather source, and SVG snapshots of every screen. CI requires 90% coverage.
-- **Packaging**: [Hatchling](https://hatch.pypa.io/) + **uv**; version is the `__version__` string in [`src/klima/__init__.py`](src/klima/__init__.py) (single source for `klima --version` and the built wheel).
-- **No API keys** for the default weather path (public Open-Meteo endpoints over HTTPS).
-
-## Project structure
-
-```
-src/klima/
-├── main.py           # command line
-├── app.py            # which view is showing; what keys and the prompt do
-├── api.py            # Open-Meteo client
-├── models.py         # typed places and forecasts, city-local time
-├── storage.py        # recent places, last known forecasts
-├── config.py         # config.toml
-├── commands.py       # the one table behind keys, / commands, and help
-├── outlook.py        # "rain easing by 18:00"
-├── draw.py           # big digits, braille lines, bars, weather art
-├── palette.py        # themes and colour meanings
-├── views/            # pure functions: data in, styled text out
-└── widgets/          # the prompt and its menu
-tests/                # unit, end-to-end, and screenshot tests
-```
+</details>
 
 ## Contributing
 
-See **[CONTRIBUTING.md](CONTRIBUTING.md)** for setup, the same commands CI runs, and how to update snapshots. The **[Code of Conduct](CODE_OF_CONDUCT.md)** applies to issues and pull requests. Security disclosures: **[SECURITY.md](SECURITY.md)**.
+Setup and checks are in [CONTRIBUTING.md](CONTRIBUTING.md). Changes are listed in the [changelog](CHANGELOG.md).
 
-Quick local check:
-
-```bash
-uv sync --all-groups
-uv run ruff format --check . && uv run ruff check . && uv run mypy src/klima && uv run pytest tests/
-```
-
-Issue templates: [bug report](.github/ISSUE_TEMPLATE/bug_report.yml), [feature request](.github/ISSUE_TEMPLATE/feature_request.yml). Pull requests use [`.github/pull_request_template.md`](.github/pull_request_template.md).
-
-## Releases & versioning
-
-**Current release: [1.0.0](https://github.com/YOUR_GITHUB_USER/klima/releases/tag/v1.0.0)** — first stable line under [Semantic Versioning](https://semver.org/). Summary of changes: **[CHANGELOG.md](CHANGELOG.md)**. Installable version string: `klima --version` (from `klima.__version__`).
-
-## License
-
-GNU GPLv3 — see [LICENSE](LICENSE).
+Weather data by [Open-Meteo](https://open-meteo.com/). Licensed under [GPLv3](LICENSE).
