@@ -16,7 +16,7 @@ Participation is governed by our [Contributor Covenant Code of Conduct](CODE_OF_
 Prerequisites: **Python 3.12+** and **[uv](https://docs.astral.sh/uv/)**.
 
 ```bash
-git clone https://github.com/YOUR_GITHUB_USER/klima.git
+git clone https://github.com/csm903/klima.git
 cd klima
 uv sync --all-groups
 ```
@@ -36,7 +36,7 @@ From the repository root:
 uv run ruff format --check .
 uv run ruff check .
 uv run mypy src/klima
-uv run pytest tests/
+uv run pytest tests/ --cov=klima
 uv build
 ```
 
@@ -60,9 +60,10 @@ This project follows [Semantic Versioning](https://semver.org/) (MAJOR.MINOR.PAT
 
 ## Repository metadata after you fork
 
-Replace the placeholder `YOUR_GITHUB_USER` in:
+Replace `csm903` with your account in:
 
-- [README.md](README.md) (CI badge URL)
+- [README.md](README.md) (CI badge and install command)
 - [pyproject.toml](pyproject.toml) (`[project.urls]`)
+- [CHANGELOG.md](CHANGELOG.md) (link footers)
 
-so links and badges point at your fork or canonical remote.
+so links and badges point at your fork.

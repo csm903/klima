@@ -32,17 +32,17 @@ classifiers = [
 dependencies = [
     "requests>=2.32.5",
     "textual>=7.5.0",
-    "textual-plotext>=0.4.0",
+    "tomlkit>=0.15.3",
 ]
 
 [project.scripts]
 klima = "klima.main:main"
 
 [project.urls]
-Homepage = "https://github.com/YOUR_GITHUB_USER/klima"
-Repository = "https://github.com/YOUR_GITHUB_USER/klima"
-Issues = "https://github.com/YOUR_GITHUB_USER/klima/issues"
-Changelog = "https://github.com/YOUR_GITHUB_USER/klima/blob/main/CHANGELOG.md"
+Homepage = "https://github.com/csm903/klima"
+Repository = "https://github.com/csm903/klima"
+Issues = "https://github.com/csm903/klima/issues"
+Changelog = "https://github.com/csm903/klima/blob/main/CHANGELOG.md"
 
 [tool.hatch.version]
 path = "src/klima/__init__.py"
@@ -51,6 +51,8 @@ path = "src/klima/__init__.py"
 dev = [
     "mypy>=1.19.1",
     "pytest>=9.0.2",
+    "pytest-asyncio>=1.5.0",
+    "pytest-cov>=7.1.0",
     "pytest-textual-snapshot>=1.0.0",
     "responses>=0.26.0",
     "ruff>=0.14.10",
@@ -67,6 +69,7 @@ select = ["E", "F", "I", "UP", "B"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+asyncio_mode = "auto"
 addopts = "-q"
 pythonpath = ["src"]
 filterwarnings = ["ignore::DeprecationWarning"]
@@ -79,5 +82,10 @@ files = ["src/klima"]
 warn_unused_ignores = true
 
 [[tool.mypy.overrides]]
-module = ["textual.*", "textual_plotext.*", "plotext"]
+module = ["textual.*"]
 ignore_missing_imports = true
+
+[tool.coverage.report]
+fail_under = 90
+show_missing = true
+skip_covered = true

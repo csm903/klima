@@ -1,81 +1,93 @@
-"""WMO weather interpretation codes and styling for display."""
+"""WMO weather interpretation codes: wording, family, and one-cell glyphs."""
 
-# WMO Weather interpretation codes (WW) → description and color theme
-# Colors chosen for terminal: condition-appropriate and readable
-# Weather emoji per WMO code (banded for unknown sub-codes).
-WMO_EMOJI: dict[int, str] = {
-    0: "☀️",
-    1: "🌤️",
-    2: "⛅",
-    3: "☁️",
-    45: "🌫️",
-    48: "🌫️",
-    51: "🌦️",
-    53: "🌦️",
-    55: "🌦️",
-    56: "🌨️",
-    57: "🌨️",
-    61: "🌧️",
-    63: "🌧️",
-    65: "🌧️",
-    66: "🌨️",
-    67: "🌨️",
-    71: "❄️",
-    73: "❄️",
-    75: "❄️",
-    77: "❄️",
-    80: "🌦️",
-    81: "🌧️",
-    82: "🌧️",
-    85: "❄️",
-    86: "❄️",
-    95: "⛈️",
-    96: "⛈️",
-    99: "⛈️",
+from __future__ import annotations
+
+from enum import Enum, auto
+
+
+class Kind(Enum):
+    """Families of weather that share a glyph, art, and wording."""
+
+    CLEAR = auto()
+    PARTLY = auto()
+    CLOUDY = auto()
+    FOG = auto()
+    DRIZZLE = auto()
+    RAIN = auto()
+    SNOW = auto()
+    STORM = auto()
+    UNKNOWN = auto()
+
+
+# code: (full description, short label of at most 13 characters, family)
+WMO_CODES: dict[int, tuple[str, str, Kind]] = {
+    0: ("Clear sky", "clear", Kind.CLEAR),
+    1: ("Mainly clear", "mostly clear", Kind.CLEAR),
+    2: ("Partly cloudy", "partly cloudy", Kind.PARTLY),
+    3: ("Overcast", "overcast", Kind.CLOUDY),
+    45: ("Fog", "fog", Kind.FOG),
+    48: ("Freezing fog", "freezing fog", Kind.FOG),
+    51: ("Light drizzle", "light drizzle", Kind.DRIZZLE),
+    53: ("Drizzle", "drizzle", Kind.DRIZZLE),
+    55: ("Heavy drizzle", "heavy drizzle", Kind.DRIZZLE),
+    56: ("Light freezing drizzle", "icy drizzle", Kind.DRIZZLE),
+    57: ("Freezing drizzle", "icy drizzle", Kind.DRIZZLE),
+    61: ("Light rain", "light rain", Kind.RAIN),
+    63: ("Rain", "rain", Kind.RAIN),
+    65: ("Heavy rain", "heavy rain", Kind.RAIN),
+    66: ("Light freezing rain", "freezing rain", Kind.RAIN),
+    67: ("Freezing rain", "freezing rain", Kind.RAIN),
+    71: ("Light snow", "light snow", Kind.SNOW),
+    73: ("Snow", "snow", Kind.SNOW),
+    75: ("Heavy snow", "heavy snow", Kind.SNOW),
+    77: ("Snow grains", "snow grains", Kind.SNOW),
+    80: ("Light showers", "light showers", Kind.RAIN),
+    81: ("Showers", "showers", Kind.RAIN),
+    82: ("Violent showers", "heavy showers", Kind.RAIN),
+    85: ("Light snow showers", "snow showers", Kind.SNOW),
+    86: ("Heavy snow showers", "snow showers", Kind.SNOW),
+    95: ("Thunderstorm", "thunderstorm", Kind.STORM),
+    96: ("Thunderstorm, light hail", "thunderstorm", Kind.STORM),
+    99: ("Thunderstorm, heavy hail", "thunderstorm", Kind.STORM),
 }
+_UNKNOWN = ("No condition data", "no data", Kind.UNKNOWN)
 
-WMO_CODES: dict[int, tuple[str, str]] = {
-    0: ("Clear sky", "#EAB308"),  # yellow (sun)
-    1: ("Mainly clear", "#A3A3A3"),  # gray
-    2: ("Partly cloudy", "#737373"),  # darker gray
-    3: ("Overcast", "#525252"),  # dark gray
-    45: ("Fog", "#A8A29E"),  # stone
-    48: ("Depositing rime fog", "#78716C"),
-    51: ("Light drizzle", "#38BDF8"),  # sky blue
-    53: ("Moderate drizzle", "#0EA5E9"),
-    55: ("Dense drizzle", "#0284C7"),
-    56: ("Light freezing drizzle", "#67E8F9"),
-    57: ("Dense freezing drizzle", "#22D3EE"),
-    61: ("Slight rain", "#38BDF8"),
-    63: ("Moderate rain", "#0EA5E9"),
-    65: ("Heavy rain", "#0369A1"),
-    66: ("Light freezing rain", "#7DD3FC"),
-    67: ("Heavy freezing rain", "#0EA5E9"),
-    71: ("Slight snow", "#E0F2FE"),
-    73: ("Moderate snow", "#BAE6FD"),
-    75: ("Heavy snow", "#7DD3FC"),
-    77: ("Snow grains", "#BAE6FD"),
-    80: ("Slight rain showers", "#38BDF8"),
-    81: ("Moderate rain showers", "#0EA5E9"),
-    82: ("Violent rain showers", "#0369A1"),
-    85: ("Slight snow showers", "#E0F2FE"),
-    86: ("Heavy snow showers", "#7DD3FC"),
-    95: ("Thunderstorm", "#A78BFA"),  # violet
-    96: ("Thunderstorm, slight hail", "#8B5CF6"),
-    99: ("Thunderstorm, heavy hail", "#7C3AED"),
+# Single-cell text symbols, not emoji: emoji widths differ between terminals.
+_GLYPHS = {
+    Kind.CLEAR: "☀",
+    Kind.PARTLY: "◐",
+    Kind.CLOUDY: "☁",
+    Kind.FOG: "≡",
+    Kind.DRIZZLE: "☂",
+    Kind.RAIN: "☂",
+    Kind.SNOW: "❄",
+    Kind.STORM: "ϟ",
+    Kind.UNKNOWN: "·",
 }
+_WET = {Kind.DRIZZLE, Kind.RAIN, Kind.SNOW, Kind.STORM}
 
 
-def get_weather_description(code: int) -> str:
-    """Return human-readable description for WMO weather code."""
-    return WMO_CODES.get(code, ("Unknown", "#A3A3A3"))[0]
+def describe(code: int) -> str:
+    return WMO_CODES.get(code, _UNKNOWN)[0]
 
 
-def get_weather_emoji(code: int) -> str:
-    """Return a single emoji for the WMO code."""
-    return WMO_EMOJI.get(code, "🌥️")
+def short_label(code: int) -> str:
+    return WMO_CODES.get(code, _UNKNOWN)[1]
 
 
-def get_weather_color(code: int) -> str:
-    """Return hex color for weather condition (for styling)."""
-    return WMO_CODES.get(code, ("Unknown", "#A3A3A3"))[1]
+def kind_of(code: int) -> Kind:
+    return WMO_CODES.get(code, _UNKNOWN)[2]
+
+
+def glyph(code: int, *, daytime: bool = True) -> str:
+    kind = kind_of(code)
+    return "☾" if kind is Kind.CLEAR and not daytime else _GLYPHS[kind]
+
+
+def is_wet(code: int) -> bool:
+    return kind_of(code) in _WET
+
+
+def wet_word(code: int) -> str:
+    """What is falling, as one lowercase word."""
+    return {Kind.SNOW: "snow", Kind.STORM: "storms"}.get(kind_of(code), "rain")

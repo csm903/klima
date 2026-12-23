@@ -1,85 +1,65 @@
-"""Klima — terminal weather app. Entrypoint and CLI."""
+"""Command line entry point."""
 
 from __future__ import annotations
 
 import argparse
+from collections.abc import Sequence
 from pathlib import Path
 
-from klima import __version__
-from klima.app import KlimaApp
-from klima.config import DEFAULT_CONFIG_PATH, load_cli_config
+from klima import __version__, paths
+from klima.app import MAX_COMPARE, KlimaApp, set_up_logging
+from klima.config import Settings, clamp_refresh, load_settings
 
 
-def build_arg_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
         prog="klima",
         description=(
-            "Terminal weather via Open-Meteo. Give one city, several for compare, "
-            "or omit to search interactively."
+            "Weather for your terminal. Name one city to open it, several to compare "
+            "them, or none to start at the prompt."
         ),
     )
-    p.add_argument(
-        "--version",
-        action="version",
-        version=f"%(prog)s {__version__}",
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    parser.add_argument(
+        "--config", type=Path, help=f"settings file (default: {paths.config_file()})"
     )
-    p.add_argument(
-        "--config",
-        type=Path,
-        default=None,
-        help=f"Path to config TOML (default: {DEFAULT_CONFIG_PATH})",
-    )
-    p.add_argument(
-        "--theme",
-        default=None,
-        help="Textual theme name (e.g. nord, gruvbox, textual-dark)",
-    )
-    p.add_argument(
-        "--units",
-        choices=("metric", "imperial"),
-        default=None,
-        help="Temperature / wind / precip units",
-    )
-    p.add_argument(
+    parser.add_argument("--theme", help="theme name, for example amber, phosphor or nord")
+    parser.add_argument("--units", choices=("metric", "imperial"))
+    parser.add_argument(
         "--refresh-minutes",
         type=int,
-        default=None,
         metavar="N",
-        help="Auto-refresh interval in minutes (minimum 1; default from config or 30)",
+        help="minutes between automatic refreshes (1 to 720, default 30)",
     )
-    p.add_argument(
-        "--debug",
-        action="store_true",
-        help=f"Write debug logs to {Path.home() / '.cache' / 'klima' / 'klima.log'}",
-    )
-    p.add_argument(
+    parser.add_argument("--debug", action="store_true", help=f"write a log to {paths.log_file()}")
+    parser.add_argument(
         "locations",
         nargs="*",
-        metavar="LOCATION",
-        help="City name(s). Two or three locations open multi-city compare.",
+        metavar="CITY",
+        help=f'city names, up to {MAX_COMPARE}; "Portland, Maine" narrows by region',
     )
-    return p
+    return parser
 
 
-def main() -> None:
-    args = build_arg_parser().parse_args()
-    cfg_path = args.config.expanduser() if args.config else DEFAULT_CONFIG_PATH
-    cfg = load_cli_config(cfg_path)
+def resolve(args: argparse.Namespace) -> tuple[Settings, list[str]]:
+    """Combine the settings file with the command line, which wins."""
+    settings = load_settings(args.config.expanduser() if args.config else None)
     if args.theme:
-        cfg.theme = args.theme
-    if args.units is not None and args.units in ("metric", "imperial"):
-        cfg.units = args.units
+        settings.theme = args.theme
+    if args.units:
+        settings.units = args.units
     if args.refresh_minutes is not None:
-        cfg.refresh_minutes = max(1, min(720, int(args.refresh_minutes)))
+        settings.refresh_minutes = clamp_refresh(args.refresh_minutes)
+    locations = [name.strip() for name in args.locations if name.strip()]
+    return settings, locations or settings.locations
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    args = build_parser().parse_args(argv)
     if args.debug:
-        cfg.debug = True
-
-    locs = [x.strip() for x in args.locations if x.strip()]
-    if not locs:
-        locs = list(cfg.file_locations)
-
-    app = KlimaApp(locations_on_launch=locs, cli=cfg)
-    app.run()
+        set_up_logging(paths.log_file())
+    settings, locations = resolve(args)
+    KlimaApp(settings, locations).run()
 
 
 if __name__ == "__main__":
