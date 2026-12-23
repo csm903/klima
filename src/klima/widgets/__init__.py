@@ -1,15 +1,6 @@
-"""UI components for the weather dashboard."""
+"""klima's two interactive widgets: the prompt and the list above it."""
 
-from klima.widgets.city_info import CityInfo
-from klima.widgets.compare_dashboard import CompareDashboard
-from klima.widgets.current_weather import CurrentWeather
-from klima.widgets.dashboard import WeatherDashboard
-from klima.widgets.location_input import LocationInputScreen
+from klima.widgets.menu import Menu, MenuItem
+from klima.widgets.prompt import Prompt
 
-__all__ = [
-    "CityInfo",
-    "CompareDashboard",
-    "CurrentWeather",
-    "LocationInputScreen",
-    "WeatherDashboard",
-]
+__all__ = ["Menu", "MenuItem", "Prompt"]

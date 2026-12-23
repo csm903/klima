@@ -9,4 +9,4 @@ Set Height 620
 Set Padding 20
 Set TypingSpeed 75ms
 
-Type "uv run klima Berlin --refresh-minutes 60" Sleep 1s Enter Sleep 12s Type "q" Sleep 600ms Enter
+Type "uv run klima Berlin --refresh-minutes 60" Sleep 1s Enter Sleep 6s Type "h" Sleep 3s Escape Sleep 1s Type "c" Sleep 1s Type "Tokyo" Enter Sleep 6s Type "q" Sleep 600ms Enter

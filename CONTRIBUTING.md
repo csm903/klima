@@ -36,7 +36,7 @@ From the repository root:
 uv run ruff format --check .
 uv run ruff check .
 uv run mypy src/klima
-uv run pytest tests/
+uv run pytest tests/ --cov=klima
 uv build
 ```
 

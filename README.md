@@ -18,7 +18,7 @@
   <a href="#demo">Demo</a> •
   <a href="#features">Features</a> •
   <a href="#quick-start">Quick start</a> •
-  <a href="#architecture">Architecture</a> •
+  <a href="#project-structure">Structure</a> •
   <a href="#contributing">Contributing</a> •
   <a href="#releases--versioning">Releases</a>
 </p>
@@ -27,27 +27,24 @@
 
 ## Demo
 
-Record a README GIF locally with **[VHS](https://github.com/charmbracelet/vhs)**. The tape is **[`docs/demo.tape`](docs/demo.tape)** — from the repo root:
+![The klima dashboard: current weather, a 24-hour chart, and a 7-day forecast](docs/dashboard.png)
 
-```bash
-vhs docs/demo.tape    # writes docs/demo.gif — commit alongside the README if you want an inline preview
-```
+| Start screen | Compare |
+|---|---|
+| ![Start screen with recent places](docs/home.png) | ![Three cities compared](docs/compare.png) |
 
+These use sample data. To record a GIF of the real thing, run `vhs docs/demo.tape` with [VHS](https://github.com/charmbracelet/vhs) installed.
 
-**klima** is a lightweight weather app that runs entirely in the terminal. It uses **[Open-Meteo](https://open-meteo.com/)** (forecast, geocoding, and air quality) — no signup or API keys.
+**klima** runs entirely in the terminal and gets its data from **[Open-Meteo](https://open-meteo.com/)**, with no signup or API key.
 
 ## Features
 
-| Area | What you get |
-|------|----------------|
-| **Location** | Typed search or recent picks on the landing screen; disambiguation when several places match |
-| **Current** | Temp & emoji, sunrise/sunset, humidity, wind (speed + compass arrow), precip, clouds |
-| **Charts** | Next 24h temperature + precipitation with “now” and sunrise/sunset markers |
-| **7-day forecast** | High/low per day, precipitation amount, POP %, condition text + emoji |
-| **Air & UV** | Current US or EU AQI and UV from the Open-Meteo Air Quality API |
-| **Multi-city** | Pass 2–3 place names on the CLI for side-by-side compare |
-| **Config** | Optional `~/.config/klima/config.toml` (theme, units, refresh interval, default locations) |
-| **History** | Successful picks saved under `~/.config/klima/history.json` |
+- **Everything on one screen.** Current weather, the next 24 hours, and the week fit a standard 80×24 terminal. Larger terminals get a bigger chart, and narrow ones a stacked layout.
+- **Plain English.** "Rain easing by 18:00" sits under the temperature.
+- **A prompt.** Type a city, or `/` for commands. Recent places are one keypress away.
+- **Compare** up to five cities in aligned rows on a shared scale.
+- **Works offline.** The last forecast opens instantly and is clearly marked when it could not be updated.
+- **Themes.** `amber` by default, `phosphor` for green-screen nostalgia, plus Nord, Gruvbox and others.
 
 ## Quick start
 
@@ -58,35 +55,55 @@ git clone https://github.com/YOUR_GITHUB_USER/klima.git && cd klima
 uv sync --all-groups
 ```
 
-Run with **one city**, **multiple cities** (compare), or **no args** for the interactive search screen:
+Then:
 
 ```bash
-uv run klima Berlin
-uv run klima Paris "New York" Tokyo   # compares up to three
-uv run klima                            # prompts for a query
-uv run klima --theme nord --units imperial --refresh-minutes 15
-uv run klima --debug                  # writes ~/.cache/klima/klima.log
+uv run klima                               # start at the prompt
+uv run klima Berlin                        # open a city
+uv run klima "Portland, Maine"             # narrow by region or country
+uv run klima Paris "New York" Tokyo        # compare up to five
+uv run klima --theme phosphor --units imperial
+uv run klima --debug                       # log to ~/.cache/klima/klima.log
 ```
+
+When one match is far bigger than the rest, klima opens it directly (Berlin is the one in Germany). Otherwise it asks.
+
+### Keys
+
+| Key | Command | |
+|---|---|---|
+| `/` | | open the prompt |
+| `h` | `/hourly` | next 48 hours |
+| `c` | `/compare paris, tokyo` | compare cities |
+| `i` | `/info` | air quality, UV, place details |
+| `u` | `/units` | °C or °F |
+| `t` | `/theme name` | next theme, or pick one |
+| `r` | `/refresh` | fetch the latest forecast |
+| `?` | `/help` | all keys and commands |
+| `esc` | | go back |
+| `q` | `/quit` | quit (`ctrl+c` works everywhere) |
 
 After you publish or fork, replace `YOUR_GITHUB_USER` in this README, in [`pyproject.toml`](pyproject.toml) (`[project.urls]`), and in [`CHANGELOG.md`](CHANGELOG.md) link footers so badges and links resolve.
 
 ## Example config (`~/.config/klima/config.toml`)
 
 ```toml
-theme = "nord"
+theme = "amber"
 units = "metric"
 refresh_minutes = 30
 
-# Optional CLI defaults when you launch with no arguments:
+# Opened when you launch with no arguments:
 locations = ["Berlin", "London"]
 ```
+
+Changing units or theme in the app updates only that line, so your comments stay.
 
 ## Tech stack
 
 - **Python 3.12+** — typed where practical (`py.typed` shipped).
-- **[Textual](https://textual.textualize.io/)** — layout, overlays, timers, themes.
-- **[textual-plotext](https://github.com/Textualize/textual-plotext)** — hourly charts.
-- **requests** — synchronous HTTP inside workers.
+- **[Textual](https://textual.textualize.io/)** — layout, input, timers, themes.
+- **[tomlkit](https://github.com/python-poetry/tomlkit)** — edits the config file without losing comments.
+- **requests** — HTTP on background threads.
 - **Open-Meteo** — weather, geocoding, CAMS-style air-quality endpoint.
 
 ## Engineering notes
@@ -94,7 +111,7 @@ locations = ["Berlin", "London"]
 Useful context if you are reviewing this repo or comparing it to other CLI projects:
 
 - **CI** (GitHub Actions): Ruff format + lint, Mypy, pytest, and a release wheel build on Python 3.12 and 3.13 ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)).
-- **Tests**: unit tests plus **Textual snapshot** SVG checks for stable UI output.
+- **Tests**: unit tests, end-to-end tests against a fake weather source, and SVG snapshots of every screen. CI requires 90% coverage.
 - **Packaging**: [Hatchling](https://hatch.pypa.io/) + **uv**; version is the `__version__` string in [`src/klima/__init__.py`](src/klima/__init__.py) (single source for `klima --version` and the built wheel).
 - **No API keys** for the default weather path (public Open-Meteo endpoints over HTTPS).
 
@@ -102,19 +119,19 @@ Useful context if you are reviewing this repo or comparing it to other CLI proje
 
 ```
 src/klima/
-├── main.py            # argparse CLI
-├── app.py             # KlimaApp, workers, overlays, auto-refresh
-├── api.py             # forecast + geocode + optional air-quality
-├── config.py          # ~/.config/klima/config.toml
-├── formatting.py      # day cells, wind helpers, hourly table text
-├── history.py        # ~/.config/klima/history.json
-├── units_conv.py     # metric / imperial
-├── weather_codes.py   # WMO → text, hex color, emoji
-├── screens.py         # Help, location picker, hourly modal
-├── klima.tcss         # Styles (including narrow-terminal tweaks)
-└── widgets/           # dashboard, compare layout, panels, …
-tests/                  # pytest + textual snapshot SVG
-docs/demo.tape         # VHS recipe for README GIF
+├── main.py           # command line
+├── app.py            # which view is showing; what keys and the prompt do
+├── api.py            # Open-Meteo client
+├── models.py         # typed places and forecasts, city-local time
+├── storage.py        # recent places, last known forecasts
+├── config.py         # config.toml
+├── commands.py       # the one table behind keys, / commands, and help
+├── outlook.py        # "rain easing by 18:00"
+├── draw.py           # big digits, braille lines, bars, weather art
+├── palette.py        # themes and colour meanings
+├── views/            # pure functions: data in, styled text out
+└── widgets/          # the prompt and its menu
+tests/                # unit, end-to-end, and screenshot tests
 ```
 
 ## Contributing

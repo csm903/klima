@@ -4,6 +4,30 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- New design: one-screen dashboard, big temperature, 24-hour chart, 7-day range bars, and a plain-English outlook.
+- A prompt with city search, recent places, "did you mean" suggestions, and `/` commands.
+- `amber` (now the default) and `phosphor` themes.
+- The last forecast for each place opens instantly and is kept when offline.
+- Search by region or country: `"Portland, Maine"`.
+- Info view (`i`) for air quality, UV, and place details.
+
+### Changed
+
+- Compare is an aligned table for up to five cities (was three columns).
+- A search opens the obvious match directly instead of always asking.
+- Hourly starts at the current hour.
+- Charts are drawn by klima itself; `textual-plotext` is no longer needed.
+
+### Fixed
+
+- "Now", night, and "next 24 hours" follow the city's clock instead of the computer's.
+- Typing a city that starts with a shortcut key, such as "Quebec", no longer triggers it.
+- A failed refresh keeps the forecast on screen.
+- Changing units or theme no longer erases comments and other settings from the config file.
+- An unknown theme name no longer crashes the app.
+
 ## [1.0.1] — 2026-05-03
 
 ### Fixed

@@ -1,483 +1,594 @@
-"""Klima TUI app: dashboards, overlays, threaded Open-Meteo fetches."""
+"""The klima app: which view is showing, and what the keys and prompt do to it."""
 
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable, Coroutine, Sequence
+from datetime import UTC, datetime
+from enum import Enum, auto
 from pathlib import Path
 from typing import Any
 
-from textual import on
+from rich.text import Text
+from textual import events, on
 from textual.app import App, ComposeResult
 from textual.binding import Binding
-from textual.containers import ScrollableContainer, Vertical
-from textual.widgets import Footer, Header, Input, LoadingIndicator, Static
-from textual.worker import get_current_worker
+from textual.containers import VerticalScroll
+from textual.timer import Timer
+from textual.widgets import Input, Static
+from textual.worker import Worker
 
-from klima.api import get_air_quality, get_forecast, search_location
-from klima.config import CliConfig, persist_live_settings, toggle_units
-from klima.history import push_recent
-from klima.screens import HelpScreen, HourlyScreen, LocationPickScreen
-from klima.units_conv import UnitsKind
-from klima.widgets import CompareDashboard, LocationInputScreen, WeatherDashboard
-from klima.widgets.location_input import PickRecent
-
-THEME_SEQUENCE = (
-    "nord",
-    "catppuccin-mocha",
-    "gruvbox",
-    "solarized-dark",
-    "tokyo-night",
-    "textual-dark",
-    "rose-pine",
+from klima import commands, paths
+from klima.api import OpenMeteo, WeatherError, WeatherSource, clear_favourite
+from klima.background import in_thread
+from klima.commands import Command
+from klima.config import Settings, save_setting
+from klima.models import Place, Report
+from klima.palette import DEFAULT_THEME, KLIMA_THEMES, THEME_CYCLE, Palette
+from klima.storage import History, ReportCache, build_report
+from klima.units import degrees
+from klima.views import (
+    Frame,
+    render_compare,
+    render_dashboard,
+    render_help,
+    render_home,
+    render_hourly,
+    render_info,
 )
+from klima.weather_codes import short_label
+from klima.widgets import Menu, MenuItem, Prompt
+
+_log = logging.getLogger(__name__)
+
+MAX_COMPARE = 5
+_NOTICE_SECONDS = 8
+_TALL = 30  # terminals at least this tall always show the prompt
+_SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 
 
-def _format_place_label(hit: dict[str, Any]) -> str:
-    name = hit.get("name", "?")
-    country = hit.get("country", "")
-    cc = str(hit.get("country_code") or "").strip().upper()
-    if country and cc:
-        return f"{name}, {country} ({cc})"
-    if country:
-        return f"{name}, {country}"
-    return str(name)
+class View(Enum):
+    HOME = auto()
+    CITY = auto()
+    COMPARE = auto()
+    HOURLY = auto()
+    INFO = auto()
+    HELP = auto()
 
 
-def _setup_logging(debug: bool, log_dir: Path) -> None:
-    if not debug:
-        return
-    log_dir.mkdir(parents=True, exist_ok=True)
-    log_file = log_dir / "klima.log"
-    logging.basicConfig(
-        level=logging.DEBUG,
-        format="%(asctime)s %(levelname)s %(name)s %(message)s",
-        filename=log_file,
-        encoding="utf-8",
-        force=True,
-    )
-    logging.debug("Debug logging initialized at %s", log_file)
+_HINTS = {
+    View.HOME: "↑↓ choose   enter open   / commands   ctrl+c quit",
+    View.CITY: "/ search   h hourly   c compare   i info   u units   ? help   r refresh   q quit",
+    View.COMPARE: "/ search   1-5 open   u units   r refresh   ? help   q quit",
+    View.HOURLY: "↑↓ scroll   esc back   u units   q quit",
+    View.INFO: "esc back   u units   q quit",
+    View.HELP: "↑↓ scroll   esc back   q quit",
+}
+_PROMPT_HINTS = "↑↓ choose   enter open   / commands   esc close"
+
+
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
 
 
 class KlimaApp(App[None]):
-    """Terminal weather app using Open-Meteo."""
-
-    TITLE = "Klima — Weather"
+    TITLE = "klima"
+    CSS_PATH = "klima.tcss"
+    ENABLE_COMMAND_PALETTE = False
     BINDINGS = [
-        Binding("q", "quit", "Quit"),
-        Binding("n", "new_location", "Location"),
-        # Action strings are the suffix after `action_` (not the full method name).
-        Binding("?", "help", "Help"),
-        Binding("r", "refresh", "Refresh"),
-        Binding("u", "toggle_units", "Units"),
-        Binding("h", "hourly", "Hourly"),
-        Binding("t", "cycle_theme", "Theme"),
+        Binding("ctrl+c", "copy_or_quit", priority=True),
+        Binding("slash,n", "open_prompt"),
+        Binding("escape", "leave"),
+        *(Binding(c.key, f"run('{c.name}')") for c in commands.COMMANDS if c.key not in ("", "?")),
+        Binding("question_mark", "run('help')"),
+        *(Binding(str(n), f"open_compared({n})") for n in range(1, MAX_COMPARE + 1)),
     ]
-
-    CSS_PATH = Path(__file__).parent / "klima.tcss"
 
     def __init__(
         self,
+        settings: Settings,
+        locations: Sequence[str] = (),
         *,
-        locations_on_launch: list[str],
-        cli: CliConfig,
-        **kwargs: Any,
+        source: WeatherSource | None = None,
+        clock: Callable[[], datetime] = _utc_now,
     ) -> None:
-        super().__init__(**kwargs)
-        self.theme = cli.theme
-        self._launch_locs = [x.strip() for x in locations_on_launch if x.strip()]
-        self._cli = cli
-        cache_dir = Path.home() / ".cache" / "klima"
-        _setup_logging(cli.debug, cache_dir)
-        self._compare_mode = len(self._launch_locs) >= 2
-        self._units: UnitsKind = cli.units
-        self._refresh_minutes = cli.refresh_minutes
-        self._config_save_path = cli.config_path
-        self._forecast: dict[str, Any] | None = None
-        self._air_quality: dict[str, Any] | None = None
-        self._location_meta: dict[str, Any] = {}
-        self._display_label = ""
-        self._coords_known = False
-        self._bundles_compare: (
-            list[tuple[str, dict[str, Any], dict[str, Any], dict[str, Any] | None]] | None
-        ) = None
-        self._auto_refresh_timer: Any | None = None
+        super().__init__()
+        for theme in KLIMA_THEMES:
+            self.register_theme(theme)
+        self._settings = settings
+        self._locations = list(locations)
+        self._source = source or OpenMeteo()
+        self._clock = clock
+        self._history = History(paths.history_file())
+        self._cache = ReportCache(paths.reports_file())
 
-    # ---------------------------------------------------------------- lifecycle
+        self._view = View.HOME
+        self._reports: tuple[Report, ...] = ()
+        self._offline = False
+        self._matches: tuple[Place, ...] = ()
+        self._busy = ""
+        self._spin = 0
+        self._notice = ""
+        self._notice_is_error = False
+        self._notice_timer: Timer | None = None
+        self._job: Worker[None] | None = None
+        self._mounted = False
+
+        self._unknown_theme = settings.theme if settings.theme not in self.available_themes else ""
+        self.theme = DEFAULT_THEME if self._unknown_theme else settings.theme
+
+    # ------------------------------------------------------------- lifecycle
+
     def compose(self) -> ComposeResult:
-        yield Header(show_clock=True)
-        if self._launch_locs:
-            yield ScrollableContainer(
-                Vertical(LoadingIndicator(), id="loading-inner"),
-                id="main-container",
-                classes="main-splash",
-            )
-        else:
-            yield ScrollableContainer(
-                LocationInputScreen(id="input-screen"),
-                id="main-container",
-                classes="main-splash",
-            )
-        yield Footer()
+        with VerticalScroll(id="body"):
+            yield Static(id="canvas")
+        yield Menu(id="menu")
+        yield Static(id="gap")
+        yield Prompt()
+        yield Static(id="status")
 
     def on_mount(self) -> None:
-        self._sync_auto_refresh()
-        if len(self._launch_locs) == 1:
-            q = self._launch_locs[0]
-            self.run_worker(lambda: self._geo_thread(q), thread=True)
-        elif self._compare_mode:
-            qs = self._launch_locs[:3]
-            self.run_worker(lambda: self._compare_thread(qs), thread=True)
+        self._mounted = True
+        self.theme_changed_signal.subscribe(self, lambda _: self._draw())
+        self.set_interval(self._settings.refresh_minutes * 60, self._refresh_quietly)
+        self.set_interval(20, self._draw)  # clocks and "updated 3 min ago"
+        self.set_interval(0.1, self._tick_spinner)
+        if self._unknown_theme:
+            self._say(f"unknown theme “{self._unknown_theme}”, using {self.theme}", error=True)
+        self._go(View.HOME)
+        if len(self._locations) == 1:
+            self._start(self._search(self._locations[0]), f"looking up {self._locations[0]}")
+        elif self._locations:
+            self._start_compare(self._locations)
 
-    def _sync_auto_refresh(self) -> None:
-        if self._auto_refresh_timer is not None:
-            try:
-                self._auto_refresh_timer.stop()
-            except Exception:
-                pass
-            self._auto_refresh_timer = None
-        secs = max(60, int(self._refresh_minutes) * 60)
-        self._auto_refresh_timer = self.set_interval(secs, self._auto_refresh_tick)
+    def on_resize(self, _: events.Resize) -> None:
+        self._draw()
 
-    def _auto_refresh_tick(self) -> None:
-        if not self._coords_known:
+    # --------------------------------------------------------------- drawing
+
+    @property
+    def _palette(self) -> Palette:
+        return Palette.from_variables(self.get_css_variables(), self.theme)
+
+    @property
+    def _roomy(self) -> bool:
+        return self.size.height >= _TALL
+
+    def _draw(self) -> None:
+        """Redraw everything from state. The only place that touches widgets' content."""
+        if not self._mounted:
             return
+        palette, width = self._palette, self.size.width
+        prompt = self.query_one(Prompt)
+        # The dashboard keeps its size when `/` opens the prompt, so nothing jumps.
+        chrome = 4 if self._roomy else 1
+        frame = Frame(
+            width=width,
+            height=self.size.height - chrome,
+            palette=palette,
+            units=self._settings.units,
+            now=self._clock(),
+            offline=self._offline,
+        )
+        self.query_one("#canvas", Static).update(self._render_view(frame))
+
+        self.screen.set_class(self._view is View.HOME, "home")
+        prompt.set_class(self._roomy or prompt.active or self._view is View.HOME, "open")
+        self._fill_menu()
+        self.query_one(Menu).draw(palette, width)
+
+        self._draw_status(palette)
+
+    def _render_view(self, frame: Frame) -> Text:
+        if self._view is View.HELP:
+            return render_help(frame)
+        if self._view is View.HOME or not self._reports:
+            return render_home(frame)
+        if self._view is View.COMPARE:
+            return render_compare(self._reports, frame)
+        render = {View.HOURLY: render_hourly, View.INFO: render_info}.get(
+            self._view, render_dashboard
+        )
+        return render(self._reports[0], frame)
+
+    def _draw_status(self, palette: Palette) -> None:
+        """The bottom line: progress, else a notice, else key hints."""
+        if self._busy:
+            mark = _SPINNER[self._spin % len(_SPINNER)]
+            line = Text.assemble((f"{mark} ", palette.accent), (self._busy, palette.dim))
+        elif self._notice:
+            line = Text(self._notice, palette.error if self._notice_is_error else palette.fg)
+        else:
+            prompting = self.query_one(Prompt).active and self._view is not View.HOME
+            hints = _PROMPT_HINTS if prompting else _HINTS[self._view]
+            line = _shorten_hints(hints, self.size.width - 4, palette)
+        self.query_one("#status", Static).update(line)
+
+    def _tick_spinner(self) -> None:
+        if self._busy:
+            self._spin += 1
+            self._draw_status(self._palette)
+
+    def _say(self, message: str, *, error: bool = False) -> None:
+        """Set the notice, or clear it with an empty message. It fades by itself."""
+        self._notice, self._notice_is_error = message, error
+        if self._notice_timer is not None:
+            self._notice_timer.stop()
+        self._notice_timer = self.set_timer(_NOTICE_SECONDS, self._fade) if message else None
+
+    def _fade(self) -> None:
+        self._say("")
+        self._draw()
+
+    def _go(self, view: View) -> None:
+        """Switch view and put focus where its keys are."""
+        self._view = view
+        if view is View.HOME:
+            self.query_one(Prompt).input.focus()
+        else:
+            body = self.query_one("#body", VerticalScroll)
+            body.scroll_home(animate=False)
+            body.focus()
+        self._draw()
+
+    # ------------------------------------------------------------------ menu
+
+    def _fill_menu(self) -> None:
+        prompt, menu = self.query_one(Prompt), self.query_one(Menu)
+        text = prompt.value
+        rows = max(4, min(10, self.size.height - 15))
+        if self._busy or not (prompt.active or self._view is View.HOME):
+            menu.show("", (), rows=rows)
+        elif text.startswith("/theme "):
+            wanted = text.removeprefix("/theme ").strip().casefold()
+            names = [name for name in THEME_CYCLE if name.startswith(wanted)]
+            menu.show("themes", [MenuItem(name, "", name) for name in names], rows=rows)
+        elif text.startswith("/"):
+            found = commands.matching(text) if " " not in text else []
+            items = [MenuItem(c.usage, c.summary, c) for c in found]
+            menu.show("commands", items, rows=rows)
+        elif self._matches:
+            items = [MenuItem(p.name, p.area, p) for p in self._matches]
+            menu.show("did you mean", items, rows=rows)
+        else:
+            typed = text.strip().casefold()
+            places = [p for p in self._history.places if typed in p.label.casefold()]
+            items = [MenuItem(p.label, self._last_known(p), p) for p in places]
+            # While typing, Enter must search for the text rather than open a recent.
+            menu.show("recent", items, rows=rows, preselect=not typed)
+
+    def _last_known(self, place: Place) -> str:
+        report = self._cache.get(place, self._clock())
+        if report is None:
+            return place.region
+        current = report.forecast.current
+        temperature = degrees(current.temperature, self._settings.units)
+        return f"{temperature:>4}  {short_label(current.code)}"
+
+    # ---------------------------------------------------------------- prompt
+
+    @on(Input.Changed)
+    def _typed(self) -> None:
+        self._matches = ()
+        if self.query_one(Prompt).value:
+            self._say("")
+        self._draw()
+
+    def on_descendant_focus(self) -> None:
+        self._draw()
+
+    def on_descendant_blur(self) -> None:
+        self._draw()
+
+    @on(Prompt.Steered)
+    def _steer(self, event: Prompt.Steered) -> None:
+        self.query_one(Menu).move(event.step)
+        self._draw()
+
+    @on(Prompt.Completed)
+    def _complete(self) -> None:
+        item = self.query_one(Menu).highlighted
+        if item and isinstance(item.value, Command):
+            tail = " " if item.value.argument else ""
+            self.query_one(Prompt).fill(f"/{item.value.name}{tail}")
+        elif item and isinstance(item.value, str):
+            self.query_one(Prompt).fill(f"/theme {item.value}")
+
+    @on(Prompt.Escaped)
+    def _escape_prompt(self) -> None:
+        prompt = self.query_one(Prompt)
+        if self._cancel_job():
+            self._draw()
+        elif prompt.value or self._matches:
+            self._matches = ()
+            prompt.fill("")
+            self._draw()
+        elif self._view is not View.HOME:
+            self._go(self._view)
+        elif self._reports:
+            self._go(self._base_view)
+
+    @on(Input.Submitted)
+    def _submit(self) -> None:
+        prompt, menu = self.query_one(Prompt), self.query_one(Menu)
+        text = prompt.value.strip()
+        if menu.highlighted:
+            self._choose(menu.highlighted)
+        elif text.startswith("/"):
+            command, argument = commands.parse(text)
+            if command is None:
+                self._say(f"no command called {text.split()[0]}", error=True)
+                self._draw()
+                return
+            prompt.fill("")
+            self._run(command, argument)
+        elif text:
+            self._start(self._search(text), f"looking up {text}")
+
+    @on(Menu.Chosen)
+    def _clicked(self, event: Menu.Chosen) -> None:
+        self._choose(event.item)
+
+    def _choose(self, item: MenuItem) -> None:
+        prompt = self.query_one(Prompt)
+        if isinstance(item.value, Place):
+            self._matches = ()
+            prompt.fill("")
+            self._open(item.value)
+        elif isinstance(item.value, Command):
+            if item.value.needs_argument:
+                prompt.fill(f"/{item.value.name} ")
+            else:
+                prompt.fill("")
+                self._run(item.value)
+        else:
+            prompt.fill("")
+            self._set_theme(item.value)
+
+    # --------------------------------------------------------------- actions
+
+    @property
+    def _base_view(self) -> View:
+        """Where Esc leads from a detail view."""
+        if not self._reports:
+            return View.HOME
+        return View.COMPARE if len(self._reports) > 1 else View.CITY
+
+    def action_copy_or_quit(self) -> None:
+        selected = self.screen.get_selected_text() or self.query_one(Prompt).input.selected_text
+        if selected:
+            self.copy_to_clipboard(selected)
+        else:
+            self.exit()
+
+    def action_open_prompt(self) -> None:
+        self._say("")
+        self.query_one(Prompt).add_class("open")
+        self.query_one(Prompt).input.focus()
+
+    def action_leave(self) -> None:
+        self._say("")
+        if self._cancel_job():
+            self._draw()
+        else:
+            self._go(self._base_view)
+
+    def action_open_compared(self, number: int) -> None:
+        if self._view is View.COMPARE and number <= len(self._reports):
+            self._open(self._reports[number - 1].place)
+
+    def action_run(self, name: str) -> None:
+        """Run a command from its single key."""
+        command, _ = commands.parse(name)
+        if command:
+            self._run(command)
+
+    def _run(self, command: Command, argument: str = "") -> None:
+        self._say("")
+        match command.name:
+            case "hourly":
+                self._toggle(View.HOURLY)
+            case "info":
+                self._toggle(View.INFO)
+            case "help":
+                self._toggle(View.HELP)
+            case "home":
+                self._go(View.HOME)
+            case "compare":
+                self._compare_command(argument)
+            case "units":
+                self._toggle_units()
+            case "theme":
+                self._set_theme(argument or self._next_theme())
+            case "refresh":
+                self._refresh()
+            case "quit":
+                self.exit()
+
+    def _toggle(self, view: View) -> None:
+        """Open a detail view, or close it if it is already open."""
+        if view is self._view:
+            self._go(self._base_view)
+        elif view is View.HELP or len(self._reports) == 1:
+            self._go(view)
+        else:
+            self._say("open a single city first", error=True)
+            self._draw()
+
+    def _toggle_units(self) -> None:
+        self._settings.units = "imperial" if self._settings.units == "metric" else "metric"
+        self._save("units", self._settings.units)
+        self._draw()
+
+    def _next_theme(self) -> str:
+        at = THEME_CYCLE.index(self.theme) if self.theme in THEME_CYCLE else -1
+        return THEME_CYCLE[(at + 1) % len(THEME_CYCLE)]
+
+    def _set_theme(self, name: str) -> None:
+        if name not in self.available_themes:
+            self._say(f"unknown theme “{name}”", error=True)
+        else:
+            self.theme = name
+            self._say(f"theme: {name}")
+            self._save("theme", name)
+        self._draw()
+
+    def _save(self, key: str, value: str) -> None:
+        if not save_setting(self._settings.path, key, value):
+            self._say(f"changed for now, but could not save {self._settings.path}", error=True)
+
+    def _compare_command(self, argument: str) -> None:
+        names = [name.strip() for name in argument.split(",") if name.strip()]
+        if len(names) == 1 and len(self._reports) == 1:
+            names.insert(0, self._reports[0].place.name)
+        if len(names) >= 2:
+            self._start_compare(names)
+            return
+        here = f"{self._reports[0].place.name}, " if len(self._reports) == 1 else ""
+        self.action_open_prompt()
+        self.query_one(Prompt).fill(f"/compare {here}")
+        self._say("list cities separated by commas, then press enter")
+        self._draw()
+
+    # -------------------------------------------------------------- fetching
+
+    def _start(self, job: Coroutine[Any, Any, None], label: str) -> None:
+        """Run one fetch at a time; a new one replaces whatever was running."""
+        self._cancel_job()
+        self._say("")
+        self._busy = label
+        self._job = self.run_worker(self._guard(job), group="fetch", exclusive=True)
+        self._draw()
+
+    async def _guard(self, job: Coroutine[Any, Any, None]) -> None:
+        """Show failures as a notice, leaving whatever is on screen in place."""
         try:
-            self._do_refresh(show_loading=False)
+            await job
+        except WeatherError as error:
+            self._say(str(error), error=True)
         except Exception:
-            logging.exception("auto-refresh")
+            _log.exception("Unexpected failure while fetching")
+            self._say("something went wrong, run with --debug for details", error=True)
+        self._busy = ""
+        self._draw()
 
-    # ---------------------------------------------------------------- mount helpers
-    def _replace_main(self, widget: Any) -> None:
-        """Swap `#main-container` content (`remove_children()` must be awaited in Textual)."""
+    def _cancel_job(self) -> bool:
+        """Stop the running fetch, if any. True if there was one."""
+        was_busy = bool(self._busy)
+        if self._job is not None:
+            self._job.cancel()
+            self._job = None
+        self._busy = ""
+        return was_busy
 
-        async def _swap() -> None:
-            container = self.query_one("#main-container", ScrollableContainer)
-            await container.remove_children()
-            await container.mount(widget)
-            # Center compact splash UIs; full dashboards stay top-aligned and scroll.
-            wid = getattr(widget, "id", None)
-            splash = isinstance(widget, LocationInputScreen) or wid in (
-                "loading-inner",
-                "error-box-wrap",
-            )
-            container.set_class(splash, "main-splash")
+    async def _search(self, query: str) -> None:
+        places = await in_thread(lambda: self._source.search(query))
+        if not places:
+            raise WeatherError(f"no place found for “{query}”")
+        prompt = self.query_one(Prompt)
+        if favourite := clear_favourite(places, query):
+            prompt.fill("")
+            await self._load(favourite)
+            return
+        self._busy = ""
+        with prompt.prevent(Input.Changed):
+            prompt.fill(query)
+        self._matches = tuple(places)
+        self._draw()
+        prompt.add_class("open")
+        prompt.input.focus()
 
-        self.run_worker(_swap, exclusive=True, thread=False, name="swap-main-pane")  # type: ignore[arg-type]
+    def _open(self, place: Place) -> None:
+        self._start(self._load(place), f"fetching {place.name}")
 
-    def _show_loading_main(self) -> None:
-        self._replace_main(Vertical(LoadingIndicator(), id="loading-inner"))
-
-    # ---------------------------------------------------------------- geocode flow
-    def _geo_thread(self, query: str) -> None:
-        worker = get_current_worker()
+    async def _load(self, place: Place) -> None:
+        """Show the last known forecast at once, then replace it with a fresh one."""
+        if known := self._cache.get(place, self._clock()):
+            self._show((known,))
+        self._busy = f"fetching {place.name}"
+        self._draw()
         try:
-            hits = search_location(query, count=5)
-            if not hits:
-                self.call_from_thread(
-                    self._show_error,
-                    f"No results for «{query}». Try another wording.",
-                )
-                return
-            if worker and worker.is_cancelled:
-                return
-            self.call_from_thread(self._finish_geocode, hits)
-        except Exception as e:
-            if not (worker and worker.is_cancelled):
-                self.call_from_thread(self._show_error, str(e))
+            report = await self._fetch(place)
+        except WeatherError:
+            self._offline = known is not None or self._offline
+            raise
+        self._history.add(place)
+        self._show((report,))
 
-    def _finish_geocode(self, hits: list[dict[str, Any]]) -> None:
-        if len(hits) == 1:
-            self._show_loading_main()
-            self.run_worker(lambda: self._forecast_thread_for_pick(dict(hits[0])), thread=True)
+    async def _fetch(self, place: Place) -> Report:
+        payload = await in_thread(lambda: self._source.fetch(place))
+        fetched_at = self._clock()
+        report = build_report(place, payload, fetched_at)
+        self._cache.put(place, payload, fetched_at)
+        return report
+
+    def _show(self, reports: tuple[Report, ...]) -> None:
+        """Display new reports, keeping the view if it is the same place refreshed."""
+        same = [r.place.key for r in reports] == [r.place.key for r in self._reports]
+        self._reports, self._offline = reports, False
+        if same and self._view is not View.HOME:
+            self._draw()
+        else:
+            self._go(self._base_view)
+
+    def _start_compare(self, names: Sequence[str]) -> None:
+        chosen = names[:MAX_COMPARE]
+        self._start(self._compare(chosen), f"comparing {', '.join(chosen)}")
+
+    async def _compare(self, names: Sequence[str]) -> None:
+        open_places = {r.place.name.casefold(): r.place for r in self._reports}
+        reports: dict[str, Report] = {}
+        for name in names:
+            place = open_places.get(name.casefold())
+            if place is None:
+                found = await in_thread(lambda name=name: self._source.search(name))  # type: ignore[misc]
+                if not found:
+                    raise WeatherError(f"no place found for “{name}”")
+                place = clear_favourite(found, name) or found[0]
+            if place.key not in reports:
+                reports[place.key] = await self._fetch(place)
+                self._history.add(place)
+        self._show(tuple(reports.values()))
+
+    def _refresh(self) -> None:
+        if not self._reports:
+            self._say("nothing to refresh yet", error=True)
+            self._draw()
             return
-        self.push_screen(LocationPickScreen(hits), callback=self._after_pick)
+        self._start(self._reload(), "refreshing")
 
-    def _after_pick(self, picked: dict[str, Any] | None) -> None:
-        if picked is None:
-            self._restore_input_clean()
-            return
-        self._show_loading_main()
-        self.run_worker(lambda: self._forecast_thread_for_pick(dict(picked)), thread=True)
+    def _refresh_quietly(self) -> None:
+        if self._reports and not self._busy:
+            self._refresh()
 
-    def _forecast_thread_for_pick(self, place: dict[str, Any]) -> None:
-        worker = get_current_worker()
+    async def _reload(self) -> None:
         try:
-            lat = float(place["latitude"])
-            lon = float(place["longitude"])
-            tz = str(place.get("timezone", "auto"))
-            fc = get_forecast(lat, lon, timezone=tz)
-            aq = get_air_quality(lat, lon, timezone=tz)
-            label = _format_place_label(place)
-            if worker and worker.is_cancelled:
-                return
-            self.call_from_thread(self._finalize_single, fc, aq, dict(place), label)
-        except Exception as e:
-            if not (worker and worker.is_cancelled):
-                self.call_from_thread(self._show_error, str(e))
+            fresh = [await self._fetch(report.place) for report in self._reports]
+        except WeatherError:
+            self._offline = True  # keep the old forecast, marked as old
+            raise
+        self._show(tuple(fresh))
 
-    def _finalize_single(
-        self,
-        fc: dict[str, Any],
-        aq: dict[str, Any] | None,
-        meta: dict[str, Any],
-        label: str,
-    ) -> None:
-        self._forecast = fc
-        self._air_quality = aq
-        self._location_meta = meta
-        self._display_label = label
-        self._coords_known = True
-        self._compare_mode = False
-        self._bundles_compare = None
-        push_recent(meta, label)
-        self._replace_main(
-            WeatherDashboard(
-                label,
-                fc,
-                location_info=meta,
-                units=self._units,
-                air_quality=aq,
-                show_emoji=True,
-            ),
-        )
 
-    # ---------------------------------------------------------------- compare flow
-    def _compare_thread(self, queries: list[str]) -> None:
-        worker = get_current_worker()
-        bundles: list[tuple[str, dict[str, Any], dict[str, Any], dict[str, Any] | None]] = []
-        try:
-            for raw_q in queries:
-                hits = search_location(raw_q.strip(), count=1)
-                if not hits:
-                    raise RuntimeError(f"No geocode match for «{raw_q}».")
-                meta = dict(hits[0])
-                lat = float(meta["latitude"])
-                lon = float(meta["longitude"])
-                tz = str(meta.get("timezone", "auto"))
-                fc = get_forecast(lat, lon, timezone=tz)
-                aq = get_air_quality(lat, lon, timezone=tz)
-                label = _format_place_label(meta)
-                push_recent(meta, label)
-                bundles.append((label, fc, meta, aq))
-            if worker and worker.is_cancelled:
-                return
-            self.call_from_thread(self._finalize_compare, bundles)
-        except Exception as e:
-            if not (worker and worker.is_cancelled):
-                self.call_from_thread(self._show_error, str(e))
+def _shorten_hints(hints: str, width: int, palette: Palette) -> Text:
+    """Drop whole hints from the end, but always keep the last one: how to leave."""
+    *items, last = hints.split("   ")
+    while items and len("   ".join([*items, last])) > width:
+        items.pop()
+    text = Text(no_wrap=True)
+    for i, item in enumerate([*items, last]):
+        key, _, label = item.partition(" ")
+        text.append("   " if i else "").append(key, palette.fg)
+        text.append(f" {label}", palette.dim)
+    return text
 
-    def _finalize_compare(
-        self,
-        bundles: list[tuple[str, dict[str, Any], dict[str, Any], dict[str, Any] | None]],
-    ) -> None:
-        self._bundles_compare = bundles
-        self._coords_known = True
-        self._compare_mode = True
-        self._forecast = None
-        self._air_quality = None
-        self._location_meta = {}
-        self._display_label = ""
-        self._replace_main(
-            CompareDashboard(units=self._units, bundles=bundles),
-        )
 
-    # ---------------------------------------------------------------- refresh
-    def _forecast_from_coords_thread(self, meta: dict[str, Any]) -> None:
-        worker = get_current_worker()
-        try:
-            lat = float(meta["latitude"])
-            lon = float(meta["longitude"])
-            tz = str(meta.get("timezone", "auto"))
-            fc = get_forecast(lat, lon, timezone=tz)
-            aq = get_air_quality(lat, lon, timezone=tz)
-            label = _format_place_label(meta)
-            if worker and worker.is_cancelled:
-                return
-            self.call_from_thread(self._apply_single_refresh, fc, aq, meta, label)
-        except Exception as e:
-            if not (worker and worker.is_cancelled):
-                self.call_from_thread(self._show_error, str(e))
-
-    def _apply_single_refresh(
-        self,
-        fc: dict[str, Any],
-        aq: dict[str, Any] | None,
-        meta: dict[str, Any],
-        label: str,
-    ) -> None:
-        self._forecast = fc
-        self._air_quality = aq
-        self._location_meta = meta
-        self._display_label = label
-        self._replace_main(
-            WeatherDashboard(
-                label,
-                fc,
-                location_info=meta,
-                units=self._units,
-                air_quality=aq,
-                show_emoji=True,
-            ),
-        )
-
-    def _compare_reload_worker(self) -> None:
-        worker = get_current_worker()
-        if not self._bundles_compare:
-            return
-        new_bundles: list[tuple[str, dict[str, Any], dict[str, Any], dict[str, Any] | None]] = []
-        try:
-            for _, _fc_old, meta_old, __ in self._bundles_compare:
-                lat = float(meta_old["latitude"])
-                lon = float(meta_old["longitude"])
-                tz = str(meta_old.get("timezone", "auto"))
-                fc = get_forecast(lat, lon, timezone=tz)
-                aq = get_air_quality(lat, lon, timezone=tz)
-                label = _format_place_label(meta_old)
-                new_bundles.append((label, fc, meta_old, aq))
-            if worker and worker.is_cancelled:
-                return
-            self.call_from_thread(self._finalize_compare, new_bundles)
-        except Exception as e:
-            if not (worker and worker.is_cancelled):
-                self.call_from_thread(self._show_error, str(e))
-
-    def _do_refresh(self, *, show_loading: bool) -> None:
-        if self._compare_mode and self._bundles_compare:
-            if show_loading:
-                self._show_loading_main()
-            self.run_worker(lambda: self._compare_reload_worker(), thread=True)
-            return
-        if not self._location_meta:
-            return
-        if show_loading:
-            self._show_loading_main()
-        self.run_worker(
-            lambda: self._forecast_from_coords_thread(dict(self._location_meta)),
-            thread=True,
-        )
-
-    def action_refresh(self) -> None:
-        if not self._coords_known:
-            self.notify("Nothing to refresh yet.")
-            return
-        self._do_refresh(show_loading=True)
-
-    # ---------------------------------------------------------------- actions
-    def action_help(self) -> None:
-        self.push_screen(HelpScreen())
-
-    def action_toggle_units(self) -> None:
-        self._units = toggle_units(self._units)
-        self._persist_prefs()
-        self.notify(f"Units: {self._units}")
-        if self._bundles_compare and self._compare_mode:
-            self._finalize_compare(list(self._bundles_compare))
-            return
-        if self._forecast is not None and self._coords_known:
-            label = self._display_label or _format_place_label(self._location_meta)
-            self._replace_main(
-                WeatherDashboard(
-                    label,
-                    self._forecast,
-                    location_info=dict(self._location_meta),
-                    units=self._units,
-                    air_quality=self._air_quality,
-                    show_emoji=True,
-                ),
-            )
-
-    def action_hourly(self) -> None:
-        if self._compare_mode:
-            if not self._bundles_compare:
-                return
-            self.push_screen(
-                HourlyScreen(self._bundles_compare[0][1], units=self._units),
-            )
-            return
-        if self._forecast is None:
-            self.notify("Open a forecast first.")
-            return
-        self.push_screen(HourlyScreen(self._forecast, units=self._units))
-
-    def action_cycle_theme(self) -> None:
-        avail = sorted(self.available_themes)
-        seq = [t for t in THEME_SEQUENCE if t in avail] or avail
-        if not seq:
-            return
-        try:
-            cur = str(self.theme)
-            ix = seq.index(cur)
-        except ValueError:
-            ix = -1
-        new_theme = seq[(ix + 1) % len(seq)]
-        self.theme = new_theme
-        self._persist_prefs()
-        self.notify(f"Theme: {new_theme}")
-
-    def action_new_location(self) -> None:
-        self._restore_input_clean()
-
-    def _persist_prefs(self) -> None:
-        try:
-            persist_live_settings(
-                self._config_save_path,
-                theme=str(self.theme),
-                units=self._units,
-                refresh_minutes=self._refresh_minutes,
-            )
-        except OSError as exc:
-            self.notify(f"Could not save config: {exc}", severity="warning")
-
-    # ---------------------------------------------------------------- misc UI
-    def _show_error(self, message: str) -> None:
-        self._replace_main(
-            Vertical(
-                Static(f"[bold red]Error[/]\n\n{message}", markup=True, id="error-text"),
-                id="error-box-wrap",
-                classes="center-pad",
-            ),
-        )
-
-    def _restore_input_clean(self) -> None:
-        self._coords_known = False
-        self._forecast = None
-        self._bundles_compare = None
-        self._compare_mode = False
-        self._location_meta = {}
-        self._display_label = ""
-        self._air_quality = None
-        self._replace_main(LocationInputScreen(id="input-screen"))
-
-    def on_input_submitted(self, event: Input.Submitted) -> None:
-        if event.input.id != "location-input":
-            return
-        value = (event.input.value or "").strip()
-        if not value:
-            return
-        event.input.value = ""
-        self._compare_mode = False
-        self._bundles_compare = None
-        self._show_loading_main()
-        self.run_worker(lambda: self._geo_thread(value), thread=True)
-
-    @on(PickRecent)
-    def recent_from_history(self, event: PickRecent) -> None:
-        meta_flat = dict(event.entry)
-        lat = meta_flat.get("latitude")
-        lon = meta_flat.get("longitude")
-        tz = meta_flat.get("timezone", "auto")
-        if lat is None or lon is None:
-            self.notify("That entry lacks coordinates.")
-            return
-        self._compare_mode = False
-        self._bundles_compare = None
-        hit = {
-            "name": meta_flat.get("name", "?"),
-            "country": meta_flat.get("country", "") or "",
-            "admin1": meta_flat.get("admin1", "") or "",
-            "latitude": float(lat),
-            "longitude": float(lon),
-            "timezone": str(tz),
-        }
-        self._show_loading_main()
-        self.run_worker(lambda: self._forecast_thread_for_pick(hit), thread=True)
+def set_up_logging(path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    logging.basicConfig(
+        level=logging.DEBUG,
+        format="%(asctime)s %(levelname)s %(name)s %(message)s",
+        filename=path,
+        encoding="utf-8",
+        force=True,
+    )
