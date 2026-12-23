@@ -23,7 +23,7 @@ from klima.api import OpenMeteo, WeatherError, WeatherSource, clear_favourite
 from klima.background import in_thread
 from klima.commands import Command
 from klima.config import Settings, save_setting
-from klima.models import Place, Report
+from klima.models import Place, Report, clean
 from klima.palette import DEFAULT_THEME, KLIMA_THEMES, THEME_CYCLE, Palette
 from klima.storage import History, ReportCache, build_report
 from klima.units import degrees
@@ -211,7 +211,7 @@ class KlimaApp(App[None]):
 
     def _say(self, message: str, *, error: bool = False) -> None:
         """Set the notice, or clear it with an empty message. It fades by itself."""
-        self._notice, self._notice_is_error = message, error
+        self._notice, self._notice_is_error = clean(message), error
         if self._notice_timer is not None:
             self._notice_timer.stop()
         self._notice_timer = self.set_timer(_NOTICE_SECONDS, self._fade) if message else None
@@ -456,7 +456,7 @@ class KlimaApp(App[None]):
         """Run one fetch at a time; a new one replaces whatever was running."""
         self._cancel_job()
         self._say("")
-        self._busy = label
+        self._busy = clean(label)
         self._job = self.run_worker(self._guard(job), group="fetch", exclusive=True)
         self._draw()
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
@@ -15,6 +16,15 @@ def _number(value: Any) -> float | None:
     if isinstance(value, bool) or not isinstance(value, int | float):
         return None
     return float(value)
+
+
+def clean(value: Any) -> str:
+    """Text safe to print: control and direction-changing characters are dropped.
+
+    Names come from a remote service, and a terminal obeys escape codes it is sent.
+    """
+    text = str(value or "")
+    return "".join(c for c in text if unicodedata.category(c) not in ("Cc", "Cf")).strip()
 
 
 def _code(value: Any) -> int:
@@ -70,13 +80,13 @@ class Place:
             return None
         population = _number(raw.get("population"))
         return cls(
-            name=str(raw.get("name") or raw.get("label") or "Unknown"),
+            name=clean(raw.get("name")) or clean(raw.get("label")) or "Unknown",
             latitude=latitude,
             longitude=longitude,
-            country=str(raw.get("country") or ""),
-            country_code=str(raw.get("country_code") or "").upper(),
-            region=str(raw.get("admin1") or ""),
-            timezone=str(raw.get("timezone") or "auto"),
+            country=clean(raw.get("country")),
+            country_code=clean(raw.get("country_code")).upper(),
+            region=clean(raw.get("admin1")),
+            timezone=clean(raw.get("timezone")) or "auto",
             elevation=_number(raw.get("elevation")),
             population=int(population) if population else None,
         )
@@ -199,7 +209,7 @@ class Forecast:
                 for row in _rows(raw.get("daily"))
                 if (day := _moment(row.get("time")))
             ),
-            timezone=str(raw.get("timezone") or "UTC"),
+            timezone=clean(raw.get("timezone")) or "UTC",
             utc_offset=timedelta(seconds=_number(raw.get("utc_offset_seconds")) or 0),
         )
 
