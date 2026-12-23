@@ -31,7 +31,13 @@ def render_hourly(report: Report, frame: Frame) -> Text:
         if hour.time.date() != previous:
             if previous is not None:
                 sheet.blank()
-            sheet.heading(f"{hour.time:%A} {hour.time.day} {hour.time:%B}".lower())
+            date = f"{hour.time:%A} {hour.time.day} {hour.time:%B}"
+            if not roomy:
+                date = f"{hour.time:%a} {hour.time.day} {hour.time:%b}"
+            labels = fit("rain", 6, right=True) + (fit("wind", 10, right=True) if roomy else "")
+            sheet.add(
+                (fit(date.lower(), 14 + track), f"bold {palette.accent}"), (labels, palette.dim)
+            )
             previous = hour.time.date()
         colour = palette.dim if hour.temperature is None else palette.temperature(hour.temperature)
         dot = -1 if hour.temperature is None else span(hour.temperature, scale[1], scale, track)[0]

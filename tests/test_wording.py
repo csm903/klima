@@ -5,12 +5,13 @@ from __future__ import annotations
 import pytest
 from support import NOW, payload, report
 from textual.app import App
+from textual.color import Color
 
 from klima import units
 from klima.air import aqi_reading, uv_reading
 from klima.models import AirQuality, Forecast
 from klima.outlook import outlook
-from klima.palette import AMBER, KLIMA_THEMES, PHOSPHOR, Palette
+from klima.palette import AMBER, KLIMA_THEMES, PHOSPHOR, Palette, contrast
 
 
 def say(code: int, chances: list[int], **options: float) -> str:
@@ -41,6 +42,11 @@ def test_dry_day_mentions_a_big_temperature_change() -> None:
     assert outlook(Forecast.from_payload(raw), NOW, "metric") == "dry for the next 24 hours"
     raw["daily"]["temperature_2m_max"][1] = raw["daily"]["temperature_2m_max"][0] - 9
     assert "colder tomorrow" in outlook(Forecast.from_payload(raw), NOW, "metric")
+
+
+def test_a_modest_chance_is_not_called_dry() -> None:
+    assert say(2, [10] * 16 + [45] + [10] * 151) == "45% chance of rain at 16:00"
+    assert say(2, [19] * 168).startswith("dry")
 
 
 def test_no_hours_means_no_claim() -> None:
@@ -101,8 +107,13 @@ def test_every_installed_theme_gives_usable_colours() -> None:
     for name in app.available_themes:
         app.theme = name
         palette = Palette.from_variables(app.get_css_variables(), name)
-        colours = [palette.fg, palette.dim, palette.accent, palette.rain, *palette.ramp]
-        assert all(colour.startswith("#") for colour in colours), name
+        background = app.get_css_variables()["background"]
+        if not background.startswith("#"):
+            background = AMBER.background or ""
+        text = (palette.fg, palette.dim, palette.accent, palette.rain, palette.sun, palette.error)
+        for colour in (*text, *palette.ramp):
+            ratio = contrast(Color.parse(colour), Color.parse(background))
+            assert ratio >= 4.45, f"{colour} is hard to read in {name}"
 
 
 def test_temperature_colours_run_cold_to_hot() -> None:
@@ -113,7 +124,7 @@ def test_temperature_colours_run_cold_to_hot() -> None:
         palette = Palette.from_variables(app.get_css_variables(), theme.name)
         assert palette.temperature(-20) == palette.ramp[0]
         assert palette.temperature(45) == palette.ramp[-1]
-        assert palette.role("sun") == palette.accent
+        assert palette.role("sun") == palette.sun
     assert AMBER.name != PHOSPHOR.name
 
 

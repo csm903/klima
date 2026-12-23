@@ -15,6 +15,7 @@ from klima.units import Units
 from klima.weather_codes import Kind, glyph, is_wet, kind_of
 
 MARGIN = 2
+MAX_INNER = 100  # wider than this, related things drift too far apart to compare
 Part = str | tuple[str, str]
 
 
@@ -31,7 +32,7 @@ class Frame:
 
     @property
     def inner(self) -> int:
-        return max(0, self.width - 2 * MARGIN)
+        return min(MAX_INNER, max(0, self.width - 2 * MARGIN))
 
 
 def fit(text: str, width: int, *, right: bool = False) -> str:
@@ -117,11 +118,13 @@ def freshness(report: Report, frame: Frame) -> Part:
 
 def condition(code: int, palette: Palette, *, daytime: bool = True) -> Part:
     """The weather glyph in the colour of its meaning."""
+    kind = kind_of(code)
     if is_wet(code):
         colour = palette.rain
+    elif kind is Kind.CLEAR or (kind is Kind.PARTLY and daytime):
+        colour = palette.sun
     else:
-        sunny = kind_of(code) in (Kind.CLEAR, Kind.PARTLY)
-        colour = palette.accent if sunny else palette.dim
+        colour = palette.dim
     return (glyph(code, daytime=daytime), colour)
 
 

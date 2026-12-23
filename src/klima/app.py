@@ -58,11 +58,13 @@ class View(Enum):
 
 _HINTS = {
     View.HOME: "↑↓ choose   enter open   / commands   ctrl+c quit",
-    View.CITY: "/ search   h hourly   c compare   i info   u units   ? help   r refresh   q quit",
-    View.COMPARE: "/ search   1-5 open   u units   r refresh   ? help   q quit",
-    View.HOURLY: "↑↓ scroll   esc back   u units   q quit",
+    View.CITY: "s search   / commands   h hourly   c compare   i info   ? help   u units   "
+    "r refresh   q quit",
+    View.COMPARE: "1-{count} open   c edit cities   s search   / commands   ? help   u units   "
+    "r refresh   q quit",
+    View.HOURLY: "esc back   u units   q quit",
     View.INFO: "esc back   u units   q quit",
-    View.HELP: "↑↓ scroll   esc back   q quit",
+    View.HELP: "esc back   q quit",
 }
 _PROMPT_HINTS = "↑↓ choose   enter open   / commands   esc close"
 
@@ -71,13 +73,22 @@ def _utc_now() -> datetime:
     return datetime.now(UTC)
 
 
+_FIRST_RUN = (
+    MenuItem("Tokyo", "search for any city", "Tokyo"),
+    MenuItem("Portland, Maine", "add a region or country to narrow it", "Portland, Maine"),
+    MenuItem("/compare paris, tokyo", "cities side by side", "/compare paris, tokyo"),
+    MenuItem("/help", "keys and commands", "/help"),
+)
+
+
 class KlimaApp(App[None]):
     TITLE = "klima"
     CSS_PATH = "klima.tcss"
     ENABLE_COMMAND_PALETTE = False
     BINDINGS = [
         Binding("ctrl+c", "copy_or_quit", priority=True),
-        Binding("slash,n", "open_prompt"),
+        Binding("s,n", "open_prompt"),
+        Binding("slash", "open_prompt('/')"),
         Binding("escape", "leave"),
         *(Binding(c.key, f"run('{c.name}')") for c in commands.COMMANDS if c.key not in ("", "?")),
         Binding("question_mark", "run('help')"),
@@ -104,7 +115,9 @@ class KlimaApp(App[None]):
 
         self._view = View.HOME
         self._reports: tuple[Report, ...] = ()
+        self._compared: tuple[Report, ...] = ()  # the comparison Esc returns to
         self._offline = False
+        self._overflows = False
         self._matches: tuple[Place, ...] = ()
         self._busy = ""
         self._spin = 0
@@ -137,7 +150,7 @@ class KlimaApp(App[None]):
             self._say(f"unknown theme “{self._unknown_theme}”, using {self.theme}", error=True)
         self._go(View.HOME)
         if len(self._locations) == 1:
-            self._start(self._search(self._locations[0]), f"looking up {self._locations[0]}")
+            self._look_up(self._locations[0])
         elif self._locations:
             self._start_compare(self._locations)
 
@@ -170,7 +183,9 @@ class KlimaApp(App[None]):
             now=self._clock(),
             offline=self._offline,
         )
-        self.query_one("#canvas", Static).update(self._render_view(frame))
+        view = self._render_view(frame)
+        self._overflows = view.plain.count("\n") >= frame.height
+        self.query_one("#canvas", Static).update(view)
 
         self.screen.set_class(self._view is View.HOME, "home")
         prompt.set_class(self._roomy or prompt.active or self._view is View.HOME, "open")
@@ -199,10 +214,19 @@ class KlimaApp(App[None]):
         elif self._notice:
             line = Text(self._notice, palette.error if self._notice_is_error else palette.fg)
         else:
-            prompting = self.query_one(Prompt).active and self._view is not View.HOME
-            hints = _PROMPT_HINTS if prompting else _HINTS[self._view]
+            hints = self._hints()
             line = _shorten_hints(hints, self.size.width - 4, palette)
         self.query_one("#status", Static).update(line)
+
+    def _hints(self) -> str:
+        if self._view is View.HOME:
+            return _HINTS[View.HOME]
+        if self.query_one(Prompt).active:
+            return _PROMPT_HINTS
+        hints = _HINTS[self._view].format(count=len(self._reports))
+        if self._view is View.CITY and self._compared:
+            hints = f"esc back to compare   {hints}"
+        return f"↑↓ scroll   {hints}" if self._overflows else hints
 
     def _tick_spinner(self) -> None:
         if self._busy:
@@ -242,7 +266,12 @@ class KlimaApp(App[None]):
         elif text.startswith("/theme "):
             wanted = text.removeprefix("/theme ").strip().casefold()
             names = [name for name in THEME_CYCLE if name.startswith(wanted)]
-            menu.show("themes", [MenuItem(name, "", name) for name in names], rows=rows)
+            items = [
+                MenuItem(name, "current" if name == self.theme else "", f"/theme {name}")
+                for name in names
+            ]
+            active = names.index(self.theme) if self.theme in names and not wanted else 0
+            menu.show("themes", items, rows=rows, select=active)
         elif text.startswith("/"):
             found = commands.matching(text) if " " not in text else []
             items = [MenuItem(c.usage, c.summary, c) for c in found]
@@ -252,10 +281,19 @@ class KlimaApp(App[None]):
             menu.show("did you mean", items, rows=rows)
         else:
             typed = text.strip().casefold()
-            places = [p for p in self._history.places if typed in p.label.casefold()]
+            # The open city is already on screen, so offering it would only refetch it.
+            here = {r.place.key for r in self._reports} if self._view is not View.HOME else set()
+            places = [
+                place
+                for place in self._history.places
+                if typed in place.label.casefold() and place.key not in here
+            ]
             items = [MenuItem(p.label, self._last_known(p), p) for p in places]
+            if not self._history.places and not typed:
+                menu.show("try", _FIRST_RUN, rows=rows)
+                return
             # While typing, Enter must search for the text rather than open a recent.
-            menu.show("recent", items, rows=rows, preselect=not typed)
+            menu.show("recent", items, rows=rows, select=None if typed else 0)
 
     def _last_known(self, place: Place) -> str:
         report = self._cache.get(place, self._clock())
@@ -292,7 +330,8 @@ class KlimaApp(App[None]):
             tail = " " if item.value.argument else ""
             self.query_one(Prompt).fill(f"/{item.value.name}{tail}")
         elif item and isinstance(item.value, str):
-            self.query_one(Prompt).fill(f"/theme {item.value}")
+            self.query_one(Prompt).fill(item.value)
+        self._draw()
 
     @on(Prompt.Escaped)
     def _escape_prompt(self) -> None:
@@ -310,20 +349,24 @@ class KlimaApp(App[None]):
 
     @on(Input.Submitted)
     def _submit(self) -> None:
-        prompt, menu = self.query_one(Prompt), self.query_one(Menu)
-        text = prompt.value.strip()
-        if menu.highlighted:
-            self._choose(menu.highlighted)
-        elif text.startswith("/"):
+        item = self.query_one(Menu).highlighted
+        if item:
+            self._choose(item)
+        else:
+            self._enter(self.query_one(Prompt).value.strip())
+
+    def _enter(self, text: str) -> None:
+        """Act on text from the prompt: a `/` command or a place to look up."""
+        if text.startswith("/"):
             command, argument = commands.parse(text)
             if command is None:
                 self._say(f"no command called {text.split()[0]}", error=True)
                 self._draw()
                 return
-            prompt.fill("")
+            self.query_one(Prompt).fill("")
             self._run(command, argument)
         elif text:
-            self._start(self._search(text), f"looking up {text}")
+            self._look_up(text)
 
     @on(Menu.Chosen)
     def _clicked(self, event: Menu.Chosen) -> None:
@@ -338,12 +381,12 @@ class KlimaApp(App[None]):
         elif isinstance(item.value, Command):
             if item.value.needs_argument:
                 prompt.fill(f"/{item.value.name} ")
+                self._draw()
             else:
                 prompt.fill("")
                 self._run(item.value)
         else:
-            prompt.fill("")
-            self._set_theme(item.value)
+            self._enter(item.value)
 
     # --------------------------------------------------------------- actions
 
@@ -361,21 +404,29 @@ class KlimaApp(App[None]):
         else:
             self.exit()
 
-    def action_open_prompt(self) -> None:
+    def action_open_prompt(self, text: str = "") -> None:
+        """Open the prompt, starting with `text`: empty to search, "/" for commands."""
         self._say("")
-        self.query_one(Prompt).add_class("open")
-        self.query_one(Prompt).input.focus()
+        prompt = self.query_one(Prompt)
+        prompt.add_class("open")
+        prompt.fill(text)
+        prompt.input.focus()
+        self._draw()
 
     def action_leave(self) -> None:
         self._say("")
         if self._cancel_job():
             self._draw()
+        elif self._view is View.CITY and self._compared:
+            self._show(self._compared)
         else:
             self._go(self._base_view)
 
     def action_open_compared(self, number: int) -> None:
         if self._view is View.COMPARE and number <= len(self._reports):
-            self._open(self._reports[number - 1].place)
+            comparison = self._reports
+            self._open(comparison[number - 1].place)
+            self._compared = comparison
 
     def action_run(self, name: str) -> None:
         """Run a command from its single key."""
@@ -438,15 +489,15 @@ class KlimaApp(App[None]):
             self._say(f"changed for now, but could not save {self._settings.path}", error=True)
 
     def _compare_command(self, argument: str) -> None:
+        """Compare the named cities. A single name joins whatever is on screen."""
         names = [name.strip() for name in argument.split(",") if name.strip()]
-        if len(names) == 1 and len(self._reports) == 1:
-            names.insert(0, self._reports[0].place.name)
+        shown = [report.place.name for report in self._reports]
+        if len(names) == 1:
+            names = [*shown, *names]
         if len(names) >= 2:
             self._start_compare(names)
             return
-        here = f"{self._reports[0].place.name}, " if len(self._reports) == 1 else ""
-        self.action_open_prompt()
-        self.query_one(Prompt).fill(f"/compare {here}")
+        self.action_open_prompt("/compare " + "".join(f"{name}, " for name in shown))
         self._say("list cities separated by commas, then press enter")
         self._draw()
 
@@ -481,9 +532,21 @@ class KlimaApp(App[None]):
         self._busy = ""
         return was_busy
 
+    def _look_up(self, query: str) -> None:
+        self._compared = ()
+        self._start(self._search(query), f"looking up {query}")
+
+    def _give_back(self, text: str) -> None:
+        """Return failed input to the prompt so it can be corrected, not retyped."""
+        prompt = self.query_one(Prompt)
+        prompt.fill(clean(text))
+        prompt.add_class("open")
+        prompt.input.focus()
+
     async def _search(self, query: str) -> None:
         places = await in_thread(lambda: self._source.search(query))
         if not places:
+            self._give_back(query)
             raise WeatherError(f"no place found for “{query}”")
         prompt = self.query_one(Prompt)
         if favourite := clear_favourite(places, query):
@@ -491,14 +554,11 @@ class KlimaApp(App[None]):
             await self._load(favourite)
             return
         self._busy = ""
-        with prompt.prevent(Input.Changed):
-            prompt.fill(query)
         self._matches = tuple(places)
-        self._draw()
-        prompt.add_class("open")
-        prompt.input.focus()
+        self._give_back(query)
 
     def _open(self, place: Place) -> None:
+        self._compared = ()
         self._start(self._load(place), f"fetching {place.name}")
 
     async def _load(self, place: Place) -> None:
@@ -513,7 +573,8 @@ class KlimaApp(App[None]):
             self._offline = known is not None or self._offline
             raise
         self._history.add(place)
-        self._show((report,))
+        # If an older forecast was shown, the person may have moved on to another view.
+        self._show((report,), stay=known is not None)
 
     async def _fetch(self, place: Place) -> Report:
         payload = await in_thread(lambda: self._source.fetch(place))
@@ -522,33 +583,49 @@ class KlimaApp(App[None]):
         self._cache.put(place, payload, fetched_at)
         return report
 
-    def _show(self, reports: tuple[Report, ...]) -> None:
-        """Display new reports, keeping the view if it is the same place refreshed."""
-        same = [r.place.key for r in reports] == [r.place.key for r in self._reports]
+    def _show(self, reports: tuple[Report, ...], *, stay: bool = False) -> None:
+        """Display reports, switching to their main view unless told to stay."""
         self._reports, self._offline = reports, False
-        if same and self._view is not View.HOME:
+        if len(reports) > 1:
+            self._compared = ()
+        if stay:
             self._draw()
         else:
             self._go(self._base_view)
 
     def _start_compare(self, names: Sequence[str]) -> None:
-        chosen = names[:MAX_COMPARE]
-        self._start(self._compare(chosen), f"comparing {', '.join(chosen)}")
+        if len(names) > MAX_COMPARE:
+            self._give_back(f"/compare {', '.join(names)}")
+            self._say(f"compare holds up to {MAX_COMPARE} cities", error=True)
+            self._draw()
+            return
+        self._start(self._compare(names), f"comparing {', '.join(names)}")
 
     async def _compare(self, names: Sequence[str]) -> None:
-        open_places = {r.place.name.casefold(): r.place for r in self._reports}
+        shown = {r.place.name.casefold(): r.place for r in self._reports}
         reports: dict[str, Report] = {}
-        for name in names:
-            place = open_places.get(name.casefold())
-            if place is None:
-                found = await in_thread(lambda name=name: self._source.search(name))  # type: ignore[misc]
-                if not found:
-                    raise WeatherError(f"no place found for “{name}”")
-                place = clear_favourite(found, name) or found[0]
-            if place.key not in reports:
-                reports[place.key] = await self._fetch(place)
-                self._history.add(place)
+        guesses = []
+        try:
+            for name in names:
+                place = shown.get(name.casefold())
+                if place is None:
+                    found = await in_thread(lambda name=name: self._source.search(name))  # type: ignore[misc]
+                    if not found:
+                        raise WeatherError(f"no place found for “{name}”")
+                    place = clear_favourite(found, name)
+                    if place is None:
+                        place = found[0]
+                        guesses.append(f"{place.name} in {place.region or place.country}")
+                if place.key not in reports:
+                    reports[place.key] = await self._fetch(place)
+        except WeatherError:
+            self._give_back(f"/compare {', '.join(names)}")
+            raise
+        for report in reports.values():
+            self._history.add(report.place)
         self._show(tuple(reports.values()))
+        if guesses:
+            self._say(f"using {', '.join(guesses)}. Open another one first to compare it")
 
     def _refresh(self) -> None:
         if not self._reports:
@@ -567,7 +644,7 @@ class KlimaApp(App[None]):
         except WeatherError:
             self._offline = True  # keep the old forecast, marked as old
             raise
-        self._show(tuple(fresh))
+        self._show(tuple(fresh), stay=True)
 
 
 def _shorten_hints(hints: str, width: int, palette: Palette) -> Text:

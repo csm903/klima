@@ -10,6 +10,9 @@ from textual.containers import Horizontal
 from textual.message import Message
 from textual.widgets import Input, Static
 
+READY = "search a city, or / for commands"
+IDLE = "press s to search, / for commands"
+
 
 class PromptInput(Input):
     BINDINGS = [
@@ -18,6 +21,11 @@ class PromptInput(Input):
         Binding("tab", "complete", show=False),
         Binding("escape", "escape", show=False),
     ]
+
+    def watch_has_focus(self, focused: bool) -> None:
+        """An idle prompt must not invite typing: single keys are shortcuts then."""
+        super().watch_has_focus(focused)
+        self.placeholder = READY if focused else IDLE
 
     def action_steer(self, step: int) -> None:
         self.post_message(Prompt.Steered(step))
@@ -45,7 +53,7 @@ class Prompt(Horizontal):
     def compose(self) -> ComposeResult:
         yield Static("❯", id="prompt-mark")
         yield PromptInput(
-            placeholder="search a city, or / for commands",
+            placeholder=IDLE,
             select_on_focus=False,
             compact=True,
         )
@@ -63,5 +71,7 @@ class Prompt(Horizontal):
         return self.input.has_focus
 
     def fill(self, text: str) -> None:
-        self.input.value = text
+        """Set the text without it counting as typing. The caller redraws."""
+        with self.input.prevent(Input.Changed):
+            self.input.value = text
         self.input.cursor_position = len(text)

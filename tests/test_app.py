@@ -177,11 +177,11 @@ async def test_long_views_scroll(source: FakeSource) -> None:
         assert d.app.query_one("#body").scroll_y > 0
 
 
-async def test_slash_opens_the_prompt_and_escape_closes_it(source: FakeSource) -> None:
+async def test_s_opens_an_empty_prompt_and_escape_closes_it(source: FakeSource) -> None:
     async with running(source, ["Berlin"]) as d:
-        await d.press("slash")
+        await d.press("s")
         assert d.prompt.display and d.prompt.active
-        assert d.menu == ["Berlin, Germany"]
+        assert d.menu == [], "the open city is not offered again"
         await d.type("pa", "escape")
         assert d.prompt.value == "" and d.prompt.active
         await d.press("escape")
@@ -242,7 +242,7 @@ async def test_opening_an_unreachable_city_does_not_mark_the_current_one(
 ) -> None:
     async with running(source, ["Berlin"]) as d:
         source.error = OFFLINE
-        await d.type("/paris", "enter")
+        await d.type("sparis", "enter")
         assert "Berlin" in d.screen
         assert "check your connection" in d.status
 
@@ -288,7 +288,7 @@ async def test_unsaveable_settings_still_apply(source: FakeSource) -> None:
 
 async def test_commands_filter_and_run(source: FakeSource) -> None:
     async with running(source, ["Berlin"]) as d:
-        await d.press("slash", "slash")
+        await d.press("slash")
         assert len(d.menu) == 9
         await d.type("ho", "down", "enter")
         assert d.view is View.HOME
@@ -325,9 +325,7 @@ async def test_commands_that_need_a_city_say_so(source: FakeSource) -> None:
         assert "nothing to refresh" in d.status
 
 
-@pytest.mark.parametrize(
-    "keys", [["q"], ["ctrl+c"], ["slash", *"/quit".replace("/", ""), "ctrl+c"]]
-)
+@pytest.mark.parametrize("keys", [["q"], ["ctrl+c"], ["slash", *"quit", "enter"]])
 async def test_ways_to_quit(source: FakeSource, keys: list[str]) -> None:
     async with running(source, ["Berlin"]) as d:
         await d.pilot.press(*keys)
@@ -369,14 +367,94 @@ async def test_compare_key_starts_with_the_open_city(source: FakeSource) -> None
 
 async def test_compare_adds_one_name_to_the_open_city(source: FakeSource) -> None:
     async with running(source, ["Berlin"]) as d:
-        await d.press("slash")
         await d.type("/compare paris", "enter")
         assert "2 cities" in d.screen
 
 
 async def test_compare_reports_the_missing_city(source: FakeSource) -> None:
     async with running(source, ["Berlin", "Atlantis"]) as d:
+        assert d.prompt.value == "/compare Berlin, Atlantis", "nothing has to be retyped"
         assert "no place found for “Atlantis”" in d.status
+
+
+async def test_escape_returns_to_the_comparison(source: FakeSource) -> None:
+    async with running(source, ["Berlin", "Paris"]) as d:
+        await d.press("2")
+        assert d.view is View.CITY and "esc back to compare" in d.status
+        await d.press("h", "escape")
+        assert d.view is View.CITY
+        await d.press("escape")
+        assert d.view is View.COMPARE and "2 cities" in d.screen
+
+
+async def test_cities_can_be_added_to_a_comparison(source: FakeSource) -> None:
+    async with running(source, ["Berlin", "Paris"]) as d:
+        await d.press("c")
+        assert d.prompt.value == "/compare Berlin, Paris, "
+        await d.type("tokyo", "enter")
+        assert "3 cities" in d.screen
+        await d.type("/compare springfield", "enter")
+        assert "4 cities" in d.screen
+        assert "using Springfield in Missouri" in d.status
+
+
+async def test_compare_has_a_limit(source: FakeSource) -> None:
+    async with running(source) as d:
+        await d.type("/compare a, b, c, d, e, f", "enter")
+        assert "up to 5" in d.status
+        assert d.prompt.value.endswith("e, f")
+
+
+# ----------------------------------------------------------- prompt behaviour
+
+
+async def test_an_idle_prompt_says_which_key_opens_it(source: FakeSource) -> None:
+    async with running(source, ["Berlin"], size=(100, 40)) as d:
+        assert d.prompt.input.placeholder == "press s to search, / for commands"
+        await d.press("s")
+        assert d.prompt.input.placeholder == "search a city, or / for commands"
+
+
+async def test_slash_commands_work_as_printed_from_any_view(source: FakeSource) -> None:
+    async with running(source, ["Berlin"]) as d:
+        await d.type("/theme nord", "enter")
+        assert d.app.theme == "nord"
+        await d.press("escape")
+        await d.type("/info", "enter")
+        assert d.view is View.INFO
+
+
+async def test_searching_for_the_open_city_closes_the_prompt(source: FakeSource) -> None:
+    async with running(source, ["Berlin"]) as d:
+        await d.type("sberlin", "enter")
+        assert d.view is View.CITY and not d.prompt.display
+
+
+async def test_background_refresh_does_not_interrupt_typing(source: FakeSource) -> None:
+    async with running(source, ["Berlin"]) as d:
+        await d.type("spar")
+        d.app._refresh_quietly()
+        await d.settle()
+        assert d.prompt.active and d.prompt.value == "par"
+
+
+async def test_first_run_offers_things_to_try(source: FakeSource) -> None:
+    async with running(source) as d:
+        assert d.menu[0] == "Tokyo"
+        await d.press("enter")
+        assert d.view is View.CITY and "Tokyo" in d.screen
+
+
+async def test_theme_menu_starts_at_the_active_theme(source: FakeSource) -> None:
+    async with running(source, theme="nord") as d:
+        await d.type("/theme ")
+        chosen = d.app.query_one(Menu).highlighted
+        assert chosen is not None and (chosen.label, chosen.detail) == ("nord", "current")
+
+
+async def test_hidden_rows_are_announced(source: FakeSource) -> None:
+    async with running(source, ["Berlin"], size=(80, 18)) as d:
+        assert d.status.startswith("↑↓ scroll")
 
 
 # ------------------------------------------------------------------ slow calls

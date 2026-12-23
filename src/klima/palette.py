@@ -49,12 +49,38 @@ THEME_CYCLE = (
     "tokyo-night",
     "textual-dark",
     "rose-pine",
+    "textual-light",
 )
 
 # Upper bound in °C of each temperature colour except the last.
 _STEPS = (0, 5, 11, 17, 24, 31)
 _THERMAL = ("#8fd0ff", "#7cc4c9", "#a9c77d", "#e3c363", "#ffb000", "#ff8a45", "#ff5f4a")
 _GREENS = ("#2f8f52", "#36a35d", "#3fb96a", "#48cf77", "#52e684", "#7dffa6", "#d0ffdf")
+
+
+_READABLE = 4.5  # WCAG AA contrast for text
+
+
+def _luminance(colour: Color) -> float:
+    channels = (
+        c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in colour.normalized
+    )
+    return sum(w * c for w, c in zip((0.2126, 0.7152, 0.0722), channels, strict=True))
+
+
+def contrast(a: Color, b: Color) -> float:
+    dark, light = sorted((_luminance(a), _luminance(b)))
+    return (light + 0.05) / (dark + 0.05)
+
+
+def _readable(colour: Color, background: Color) -> str:
+    """Move a colour away from the background just far enough to read as text."""
+    away = Color.parse("#ffffff" if _luminance(background) < 0.18 else "#000000")
+    for step in range(21):
+        candidate = colour.blend(away, step / 20)
+        if contrast(candidate, background) >= _READABLE:
+            return candidate.hex
+    return away.hex
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,6 +92,7 @@ class Palette:
     line: str
     accent: str
     rain: str
+    sun: str
     error: str
     ramp: tuple[str, ...] = _THERMAL
 
@@ -78,16 +105,20 @@ class Palette:
             variables = {name: getattr(AMBER, name) for name in names}
         foreground = Color.parse(variables["foreground"])
         background = Color.parse(variables["background"])
-        ramp: tuple[str, ...] = _GREENS if theme == PHOSPHOR.name else _THERMAL
-        if background.brightness > 0.5:
-            ramp = tuple(Color.parse(c).darken(0.25).hex for c in ramp)
+        green = theme == PHOSPHOR.name
+
+        def text(colour: str) -> str:
+            return _readable(Color.parse(colour), background)
+
+        ramp = tuple(text(colour) for colour in (_GREENS if green else _THERMAL))
         return cls(
-            fg=foreground.hex,
-            dim=background.blend(foreground, 0.58).hex,
+            fg=text(foreground.hex),
+            dim=_readable(background.blend(foreground, 0.58), background),
             line=background.blend(foreground, 0.25).hex,
-            accent=variables["primary"],
-            rain=variables["secondary"],
-            error=variables["error"],
+            accent=text(variables["primary"]),
+            rain=text(variables["secondary"]),
+            sun=text(variables["primary"] if green else AMBER.primary),
+            error=text(variables["error"]),
             ramp=ramp,
         )
 
@@ -99,4 +130,4 @@ class Palette:
 
     def role(self, name: str) -> str:
         """Resolve a role used by weather art."""
-        return {"sun": self.accent, "rain": self.rain}.get(name, self.dim)
+        return {"sun": self.sun, "rain": self.rain}.get(name, self.dim)

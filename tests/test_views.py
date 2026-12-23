@@ -20,10 +20,10 @@ from klima.views import (
     render_info,
 )
 from klima.views.dashboard import hour_axis
-from klima.views.frame import fit
+from klima.views.frame import MARGIN, MAX_INNER, fit
 
-PALETTE = Palette("#ffffff", "#888888", "#444444", "#ffb000", "#6cb6d9", "#ff0000")
-SIZES = [(80, 23), (120, 36), (50, 36), (30, 20), (12, 8), (1, 1)]
+PALETTE = Palette("#ffffff", "#888888", "#444444", "#ffb000", "#6cb6d9", "#ffb000", "#ff0000")
+SIZES = [(80, 23), (120, 36), (50, 36), (30, 20), (12, 8), (1, 1), (200, 60)]
 EMPTY = Report(BERLIN, Forecast.from_payload({}), AirQuality(), NOW)
 
 
@@ -51,6 +51,7 @@ def test_no_view_is_wider_than_the_terminal(
     ):
         for line in text.plain.splitlines():
             assert cell_len(line) <= max(size[0], 2)
+            assert cell_len(line) <= MAX_INNER + MARGIN
 
 
 def test_dashboard_fits_a_standard_terminal_without_scrolling() -> None:
@@ -104,7 +105,7 @@ def test_hour_axis_marks_the_hour_it_sits_under() -> None:
 
 def test_hourly_starts_now_and_names_the_days() -> None:
     lines = render_hourly(report(), frame()).plain.splitlines()
-    assert lines[2].strip() == "monday 4 may"
+    assert lines[2].split() == ["monday", "4", "may", "rain", "wind"]
     assert lines[3].split()[0] == "now"
     assert lines[4].split()[0] == "15:00"
     assert any("tuesday 5 may" in line for line in lines)
@@ -123,6 +124,14 @@ def test_compare_uses_each_citys_own_clock_and_date() -> None:
     assert "3 cities" in text and "18:27" in text and "01:27" in text
     tokyo = [line for line in text.splitlines() if "Tokyo" in line][-1]
     assert tokyo.split()[2] == "·", "Monday is over in Tokyo, so it must not shift the row"
+
+
+@pytest.mark.parametrize("width", [50, 79, 80, 100, 160])
+def test_compare_tables_share_a_right_edge(width: int) -> None:
+    text = render_compare([report(BERLIN), report(TOKYO)], frame(width)).plain
+    rows = [line for line in text.splitlines() if "Berlin" in line]
+    assert len(rows) == 3
+    assert {cell_len(row) for row in rows} == {min(width - 2, MAX_INNER + MARGIN)}
 
 
 def test_help_lists_every_command() -> None:

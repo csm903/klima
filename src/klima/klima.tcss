@@ -42,6 +42,7 @@ Screen {
 Prompt {
     display: none;
     height: 3;
+    max-width: 102;
     margin: 0 1;
     border: round $foreground 25%;
 }
@@ -56,6 +57,10 @@ Prompt.open {
 
 #prompt-mark {
     width: 2;
+    color: $foreground 60%;
+}
+
+Prompt:focus-within #prompt-mark {
     color: $primary;
 }
 
@@ -67,7 +72,7 @@ PromptInput, PromptInput:focus {
 }
 
 PromptInput > .input--placeholder {
-    color: $foreground 58%;
+    color: $foreground 70%;
 }
 
 #status {

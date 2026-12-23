@@ -64,11 +64,19 @@ def resample(values: Sequence[float], width: int) -> list[float]:
     return result
 
 
-def line_chart(values: Sequence[float], width: int, height: int) -> list[str]:
+def widen(low: float, high: float, minimum: float) -> tuple[float, float]:
+    """Stretch a range to at least `minimum`, so small changes look small."""
+    extra = max(0.0, minimum - (high - low)) / 2
+    return low - extra, high + extra
+
+
+def line_chart(
+    values: Sequence[float], width: int, height: int, scale: tuple[float, float] | None = None
+) -> list[str]:
     """Draw a continuous braille line, `width` by `height` cells."""
     if not values or width <= 0 or height <= 0:
         return []
-    low, high = min(values), max(values)
+    low, high = scale or (min(values), max(values))
     grid = [[0] * width for _ in range(height)]
     dots = height * 4
     previous: int | None = None
@@ -158,8 +166,18 @@ _MOON: tuple[ArtLine, ...] = (
 )
 
 
+_MOON_AND_CLOUD: tuple[ArtLine, ...] = (
+    (("   _..      ", "sun"),),
+    ((" .' ", "sun"), ("  .--.  ", "dim")),
+    ((" | ", "sun"), (".-(    ).", "dim")),
+    ((" '.", "sun"), ("(___.__)_", "dim")),
+    (("   `''     ", "sun"),),
+)
+_NIGHT = {Kind.CLEAR: _MOON, Kind.PARTLY: _MOON_AND_CLOUD}
+
+
 def weather_art(kind: Kind, *, daytime: bool = True) -> list[ArtLine]:
     """ASCII art, always ART_HEIGHT lines of exactly ART_WIDTH cells."""
-    lines = list(_MOON if kind is Kind.CLEAR and not daytime else _ART[kind])
+    lines = list(_ART[kind] if daytime else _NIGHT.get(kind, _ART[kind]))
     lines += [()] * (ART_HEIGHT - len(lines))
     return [(*line, (" " * (ART_WIDTH - sum(len(t) for t, _ in line)), "dim")) for line in lines]

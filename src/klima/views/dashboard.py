@@ -14,11 +14,12 @@ from klima.weather_codes import describe, is_wet, kind_of, short_label, wet_word
 _FULL = 72  # inner width that fits art, headline, and stats side by side
 _STATS_WIDTH = 28
 _LABEL = 10
-_GUTTER = 5  # room for chart labels
+_GUTTER = 6  # room for chart labels
 _HERO_HEIGHT = 5
 # Header, hero, chart captions, seven days, and the blank lines between them.
 _FIXED_ROWS = 20
 _WORTH_MENTIONING_UV = 3
+MIN_SPAN = 8  # degrees Celsius a chart covers at least, so mild days look mild
 
 
 def render_dashboard(report: Report, frame: Frame) -> Text:
@@ -144,17 +145,17 @@ def _next_day(sheet: Sheet, frame: Frame, report: Report, height: int) -> None:
     temperatures = [hour.temperature or 0.0 for hour in hours]
     width = frame.inner - _GUTTER
     colours = [palette.temperature(t) for t in draw.resample(temperatures, width)]
-    rows = draw.line_chart(temperatures, width, height)
+    scale = draw.widen(min(temperatures), max(temperatures), MIN_SPAN)
+    rows = draw.line_chart(temperatures, width, height, scale)
     for i, row in enumerate(rows):
         label = ""
         if i in (0, height - 1):
-            extreme = max(temperatures) if i == 0 else min(temperatures)
-            label = units.degrees(extreme, frame.units)
+            label = units.degrees(scale[1] if i == 0 else scale[0], frame.units)
         cells = zip(row, colours, strict=True)
         sheet.add((fit(label, _GUTTER - 1, right=True) + " ", palette.dim), *cells)
     chances = draw.resample([hour.rain_chance or 0.0 for hour in hours], width)
     rain = draw.columns(chances, 0, 100, blank_low=True)
-    sheet.add((fit("rain", _GUTTER), palette.dim), (rain, palette.rain))
+    sheet.add((fit("rain%", _GUTTER), palette.dim), (rain, palette.rain))
     sheet.add(" " * _GUTTER, (hour_axis(hours, width), palette.dim))
 
 
@@ -169,12 +170,17 @@ def _week(sheet: Sheet, frame: Frame, report: Report, *, airy: bool) -> None:
         sheet.heading("this week")
         sheet.add(("no daily data for this place", palette.dim))
         return
-    sheet.heading(f"{len(days)} days" if len(days) > 1 else "today")
     today = report.forecast.local_time(frame.now).date()
     lows, highs = [day.low or 0.0 for day in days], [day.high or 0.0 for day in days]
     scale = (min(lows), max(highs))
     wordy = frame.inner >= 60
     width = max(4, frame.inner - (42 if wordy else 27))
+    title = f"{len(days)} days" if len(days) > 1 else "today"
+    labels = fit("low", 5, right=True) + " " * (width + 1) + fit("high", 5, right=True)
+    sheet.add(
+        (fit(title, 23 if wordy else 8), f"bold {palette.accent}"),
+        (labels + fit("rain", 6, right=True), palette.dim),
+    )
     ticks = [palette.temperature(t) for t in draw.resample(scale, width)]
     for i, (day, low, high) in enumerate(zip(days, lows, highs, strict=True)):
         first, last = draw.span(low, high, scale, width)

@@ -9,6 +9,7 @@ from klima.units import Units, degrees
 from klima.weather_codes import is_wet, wet_word
 
 LIKELY = 50  # percent chance at which we call rain likely
+POSSIBLE = 20  # below this we call it dry
 _NOTICEABLE_CHANGE = 4  # degrees Celsius
 
 
@@ -44,6 +45,10 @@ def outlook(forecast: Forecast, now: datetime, units: Units) -> str:
         if _wet(hour):
             word = wet_word(hour.code)
             return f"{word} likely from {_clock(hour.time, local)}"
+
+    peak = max(later, key=lambda hour: hour.rain_chance or 0)
+    if (peak.rain_chance or 0) >= POSSIBLE:
+        return f"{peak.rain_chance:.0f}% chance of rain at {_clock(peak.time, local)}"
 
     days = forecast.upcoming_days(now)
     if len(days) >= 2 and days[0].high is not None and days[1].high is not None:

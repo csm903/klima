@@ -82,3 +82,10 @@ def test_malformed_forecasts_become_missing_values() -> None:
 def test_air_quality_tolerates_absence() -> None:
     assert AirQuality.from_payload(None) == AirQuality()
     assert AirQuality.from_payload({"current": {"us_aqi": 42}}).us_aqi == 42
+
+
+def test_todays_rain_is_what_is_left_of_today() -> None:
+    morning = report(chances=[90] * 10 + [0] * 158)
+    today, tomorrow, *_ = morning.forecast.upcoming_days(NOW)
+    assert (today.rain_chance, today.code) == (0, 2)
+    assert tomorrow.code == 3, "later days keep their own headline"

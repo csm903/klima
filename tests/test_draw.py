@@ -62,3 +62,8 @@ def test_weather_codes() -> None:
     assert glyph(0) == "☀" and glyph(0, daytime=False) == "☾"
     assert all(len(short_label(code)) <= 13 for code in WMO_CODES)
     assert all(len(glyph(code)) == 1 for code in WMO_CODES)
+
+
+def test_widen_only_stretches_small_ranges() -> None:
+    assert draw.widen(10, 12, 8) == (7, 15)
+    assert draw.widen(0, 20, 8) == (0, 20)

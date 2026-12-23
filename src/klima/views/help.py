@@ -8,17 +8,18 @@ from klima.commands import COMMANDS
 from klima.views.frame import Frame, Sheet, fit
 
 _PROMPT_HELP = (
-    ("berlin", "search for a city"),
+    ("berlin", "search for a city, then press enter"),
     ("portland, maine", "narrow it by region or country"),
     ("/", "list commands"),
     ("↑ ↓", "choose from the list"),
+    ("tab", "complete the highlighted row"),
     ("esc", "clear, or go back"),
 )
 
 
 def render_help(frame: Frame) -> Text:
     palette, sheet = frame.palette, Sheet(frame)
-    sheet.heading("in the prompt", "press / to open it")
+    sheet.heading("in the prompt", "s opens it to search, / to run a command")
     for keys, summary in _PROMPT_HELP:
         sheet.add(fit(keys, 28), (summary, palette.dim))
     sheet.blank()

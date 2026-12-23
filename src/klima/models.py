@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import unicodedata
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -226,8 +226,16 @@ class Forecast:
         return tuple(hour for hour in self.hours if hour.time >= start)[:count]
 
     def upcoming_days(self, now: datetime) -> tuple[Day, ...]:
+        """Days from today on. Today's rain and weather cover only what is left of it."""
         today = self.local_time(now).date()
-        return tuple(day for day in self.days if day.date >= today)
+        days = tuple(day for day in self.days if day.date >= today)
+        rest = [hour for hour in self.upcoming_hours(now, 24) if hour.time.date() == today]
+        chances = [hour.rain_chance for hour in rest if hour.rain_chance is not None]
+        if not days or days[0].date != today or not chances:
+            return days
+        # WMO codes grow with severity, so the largest is the day's headline.
+        code = max(hour.code for hour in rest)
+        return (replace(days[0], rain_chance=max(chances), code=code), *days[1:])
 
     def is_daytime(self, now: datetime) -> bool:
         local = self.local_time(now)
