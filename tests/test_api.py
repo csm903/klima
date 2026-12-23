@@ -90,3 +90,24 @@ def test_clear_favourite() -> None:
     assert clear_favourite(SPRINGFIELDS, "Springfield") is None
     assert clear_favourite([village, BERLIN], "Berl") is None, "partial names are worth asking"
     assert clear_favourite([], "x") is None
+
+
+def test_a_city_listed_twice_is_not_ambiguous() -> None:
+    city = Place("Singapore", 1.29, 103.85, "Singapore", population=5638700)
+    twin = Place("Singapore", 1.37, 103.80, "Singapore", population=5638676)
+    assert clear_favourite([city, twin], "Singapore") is city
+
+
+def test_accents_are_optional() -> None:
+    tromso = Place("Tromsø", 69.65, 18.96, "Norway", population=52436)
+    zurich = Place("Zürich", 47.37, 8.55, "Switzerland", population=341730)
+    hamlet = Place("Elsewhere", 0, 0)
+    assert clear_favourite([tromso, hamlet], "tromso") is tromso
+    assert clear_favourite([zurich, hamlet], "Zurich") is zurich
+
+
+@responses.activate
+def test_one_stalled_request_is_retried() -> None:
+    responses.get(GEOCODING_URL, body=requests.Timeout())
+    responses.get(GEOCODING_URL, json=PORTLANDS)
+    assert len(OpenMeteo().search("Portland")) == 2

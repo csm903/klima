@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import unicodedata
 from collections.abc import Sequence
 from typing import Any, Protocol
 
@@ -14,7 +15,8 @@ GEOCODING_URL = "https://geocoding-api.open-meteo.com/v1/search"
 FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
 AIR_QUALITY_URL = "https://air-quality-api.open-meteo.com/v1/air-quality"
 
-_TIMEOUT = 10
+_TIMEOUT = 6
+_ATTEMPTS = 2  # Open-Meteo now and then stalls on one request and answers the next
 _CURRENT = (
     "temperature_2m",
     "relative_humidity_2m",
@@ -45,6 +47,9 @@ _DAILY = (
 
 _log = logging.getLogger(__name__)
 
+# Letters that Unicode does not treat as a base letter plus an accent.
+_UNDECOMPOSED = str.maketrans({"ø": "o", "ł": "l", "đ": "d", "ı": "i", "æ": "ae", "œ": "oe"})
+
 
 class WeatherError(Exception):
     """A failure worded for the person using the app."""
@@ -58,9 +63,18 @@ class WeatherSource(Protocol):
     def fetch(self, place: Place) -> dict[str, Any]: ...
 
 
+def _request(url: str, params: dict[str, str]) -> requests.Response:
+    for _ in range(_ATTEMPTS - 1):
+        try:
+            return requests.get(url, params=params, timeout=_TIMEOUT)
+        except requests.Timeout:
+            _log.info("Timed out, trying again: %s", url)
+    return requests.get(url, params=params, timeout=_TIMEOUT)
+
+
 def _get(url: str, params: dict[str, str]) -> dict[str, Any]:
     try:
-        response = requests.get(url, params=params, timeout=_TIMEOUT)
+        response = _request(url, params)
         response.raise_for_status()
         data = response.json()
     except requests.Timeout as error:
@@ -124,6 +138,17 @@ class OpenMeteo:
         return {"forecast": forecast, "air": air}
 
 
+def _plain(name: str) -> str:
+    """Fold case and accents, so "tromso" matches "Tromsø"."""
+    letters = unicodedata.normalize("NFKD", name.casefold().translate(_UNDECOMPOSED))
+    return "".join(char for char in letters if not unicodedata.combining(char))
+
+
+def _same_spot(a: Place, b: Place) -> bool:
+    """Geocoders list some cities twice, for example as a city and as a capital."""
+    return abs(a.latitude - b.latitude) < 0.3 and abs(a.longitude - b.longitude) < 0.3
+
+
 def clear_favourite(places: Sequence[Place], query: str) -> Place | None:
     """The match someone almost certainly meant, or None if it is worth asking.
 
@@ -135,8 +160,9 @@ def clear_favourite(places: Sequence[Place], query: str) -> Place | None:
     if not places:
         return None
     first, *others = sorted(places, key=lambda place: place.population or 0, reverse=True)
-    name = query.partition(",")[0].strip().casefold()
-    runner_up = max((place.population or 0) for place in others)
-    if first.name.casefold() == name and first.population and first.population >= 10 * runner_up:
+    name = _plain(query.partition(",")[0].strip())
+    rivals = [place.population or 0 for place in others if not _same_spot(place, first)]
+    runner_up = max(rivals, default=0)
+    if _plain(first.name) == name and first.population and first.population >= 10 * runner_up:
         return first
     return None
