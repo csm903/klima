@@ -1,8 +1,8 @@
 <h1 align="center">klima</h1>
 
 <p align="center">
-  <strong>The weather, at home in your terminal.</strong><br>
-  One command, one screen. No account, no API key.
+  A terminal weather app without the bloat of modern web apps.<br>
+  It uses Open-Meteo, so you don't need an account or an API key.
 </p>
 
 <p align="center">
@@ -24,12 +24,13 @@ uv tool install git+https://github.com/csm903/klima
 klima Sydney
 ```
 
-## What you get
+## Features
 
-- **The answer first.** "Rain likely from 13:00", then the numbers behind it.
-- **Everything on one screen.** Now, the next 24 hours and the week fit in 80×24.
-- **Keyboard all the way.** `s` finds a city, `/` lists every command.
-- **Still there offline.** Your last forecast opens instantly, marked with its age.
+- Shows current weather, the next 24 hours and the week on one 80×24 screen
+- Sums up what's coming in a sentence, like "rain likely from 13:00"
+- Compares up to five cities side by side
+- Keeps the last forecast, so it still opens when you're offline
+- Works entirely from the keyboard: `s` to search, `/` for commands
 
 <table>
   <tr>
@@ -37,21 +38,21 @@ klima Sydney
     <td width="50%"><img src="docs/commands.png" alt="The command menu open above the prompt"></td>
   </tr>
   <tr>
-    <td align="center"><strong>Compare</strong> up to five cities on one scale</td>
-    <td align="center"><strong>Commands</strong> are one <code>/</code> away</td>
+    <td align="center">Comparing four cities</td>
+    <td align="center">The command menu (<code>/</code>)</td>
   </tr>
 </table>
 
-## Use
+## Usage
 
 ```bash
 klima                               # search, or pick a recent city
 klima "Portland, Maine"             # narrow by region or country
 klima Reykjavik "New York" Tokyo    # compare
-klima Lisbon --theme phosphor       # see below
+klima Lisbon --theme phosphor       # green theme, shown below
 ```
 
-Press `?` in the app for every key.
+Press `?` in the app to see all the keys.
 
 <p align="center">
   <img src="docs/phosphor.png" width="620" alt="Lisbon at night in the green phosphor theme">
@@ -72,9 +73,9 @@ locations = ["Berlin"]     # opened when you run klima on its own
 </details>
 
 <details>
-<summary><strong>Under the hood</strong></summary>
+<summary><strong>How it's built</strong></summary>
 
-Python and [Textual](https://textual.textualize.io/). Views are pure functions from data to styled text, and the charts, digits and weather art are drawn in-house. One table drives the keys, the `/` commands and the help screen. The tests include a screenshot of every screen, and CI requires 90% coverage.
+klima is written in Python with [Textual](https://textual.textualize.io/). Each screen is a function that takes weather data and returns styled text, which keeps them easy to test. The keys, `/` commands and help screen all come from one table in `commands.py`. The tests include screenshots of the main screens, and CI requires 90% coverage.
 
 </details>
 
